@@ -4800,7 +4800,7 @@ class Boss:
     @ac(
         'tab',
         """
-        Interactively select a tab to switch to, from thumbnails of all tabs in all OS windows
+        Interactively select a tab to switch to, from thumbnails of the other tabs in all OS windows
 
         The most recently used tabs are shown first, with the previously used one
         selected. Type to search for tabs by title, working directory or running
@@ -4821,7 +4821,7 @@ class Boss:
     @ac(
         'win',
         """
-        Interactively select a window to switch to, from thumbnails of the windows in all tabs of all OS windows
+        Interactively select a window to switch to, from thumbnails of the other windows in all tabs of all OS windows
 
         Works like :ac:`select_tab`, and takes the same options, for example::
 
@@ -4847,6 +4847,9 @@ class Boss:
             self.show_error(_('Invalid select_{} arguments').format(kind), str(e))
             return
         data, thumbnails = collect_chooser_data(self, kind)
+        if not data['items']:
+            self.ring_bell_if_allowed()
+            return
         chosen: dict[str, int] = {}
 
         def done(result: dict[str, Any], target_window_id: int, boss: Boss) -> None:

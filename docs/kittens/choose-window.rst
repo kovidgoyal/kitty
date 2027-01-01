@@ -7,7 +7,7 @@ Select tabs and windows
     --------------
 
 
-Switch to another tab or window by choosing it from thumbnails of all of them,
+Switch to another tab or window by choosing it from thumbnails of the others,
 in a popup floating over the current tab. Use the :ac:`select_tab` and
 :ac:`select_window` actions, which you can map to shortcuts in
 :file:`kitty.conf`::
@@ -18,8 +18,8 @@ in a popup floating over the current tab. Use the :ac:`select_tab` and
     map f2 select_window
 
 The tabs or windows are shown in the order in which they were last used, those
-in the current OS window first. The previously used one is selected initially,
-so pressing the shortcut followed by :kbd:`Enter` switches back and forth
+in the current OS window first. The current one is not shown. The previously
+used one is selected initially, so pressing the shortcut followed by :kbd:`Enter` switches back and forth
 between two tabs or windows.
 
 Type to search. Titles, working directories and the command lines of running

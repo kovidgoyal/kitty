@@ -21,7 +21,7 @@ class FakeTabManager:
 
 class TestChooseWindow(BaseTest):
     def test_choose_window_order(self):
-        from kitty.choose_window import os_windows_by_recent_use, preselected_index, tabs_by_recent_use
+        from kitty.choose_window import os_windows_by_recent_use, tabs_by_recent_use
 
         class Tab(list):
             id = 0
@@ -40,7 +40,33 @@ class TestChooseWindow(BaseTest):
         boss = SimpleNamespace(all_tab_managers=[older, tm, newer])
         self.ae(os_windows_by_recent_use(boss, tm), [tm, newer, older])
         self.ae(os_windows_by_recent_use(boss, None), [newer, tm, older])
-        self.ae([preselected_index(n) for n in range(4)], [0, 0, 1, 1])
+
+    def test_choose_window_excludes_current(self):
+        from kitty import choose_window as m
+
+        class Tab:
+            def __init__(self, tab_id):
+                self.id, self.effective_title = tab_id, ''
+                self.windows = [SimpleNamespace(id=10 * tab_id + i, last_focused_at=0.0, tabref=lambda: self) for i in range(2)]
+                self.active_window = self.windows[0]
+
+            def __iter__(self):
+                return iter(self.windows)
+
+        a, b, c = Tab(1), Tab(2), Tab(3)
+        current, other = FakeTabManager([a, b], a, []), FakeTabManager([c], c, [])
+        current.active_window, other.active_window = a.windows[0], c.windows[0]
+        boss = SimpleNamespace(active_tab_manager=current, all_tab_managers=[current, other])
+
+        def item(x):
+            return {'id': x.id}
+
+        with patch.multiple(m, item_for_tab=item, item_for_window=item, capture_thumbnails=lambda *a: {}, selectable_windows=lambda tab: iter(tab.windows)):
+            # the active tab and window of other OS windows are included
+            for kind, expected in (('tab', [2, 3]), ('window', [11, 20, 21, 30, 31])):
+                data = m.collect_chooser_data(boss, kind)[0]
+                self.ae([x['id'] for x in data['items']], expected)
+                self.ae(sum(s['count'] for s in data['sections']), len(expected))
 
     def test_choose_window_pane_rect(self):
         from kitty.choose_window import pane_rect
@@ -90,17 +116,17 @@ class TestChooseWindow(BaseTest):
         kitten_window = MagicMock(spec=Window)
         kitten_window.screen = MagicMock()
 
-        def run(action, result, *args):
+        def run(action, result, *args, items=(1,)):
             boss = MagicMock(spec=Boss)
             boss.window_for_dispatch = None
             boss._choose_window = lambda kind, args: Boss._choose_window(boss, kind, args)
             boss.run_kitten_with_metadata.return_value = kitten_window
-            with patch('kitty.choose_window.collect_chooser_data', return_value=({'kind': 'x'}, {3: Thumbnail(b'1234', 1, 1)})):
+            with patch('kitty.choose_window.collect_chooser_data', return_value=({'kind': 'x', 'items': list(items)}, {3: Thumbnail(b'1234', 1, 1)})):
                 getattr(Boss, action)(boss, *args)
             if not boss.run_kitten_with_metadata.called:
                 return boss
             kw = boss.run_kitten_with_metadata.call_args.kwargs
-            self.ae(json.loads(kw['input_data']), {'kind': 'x'})
+            self.ae(json.loads(kw['input_data']), {'kind': 'x', 'items': list(items)})
             self.assertTrue(kw['float_over_tab'])
             kitten_window.screen.add_image_for_kitten.assert_called_with(3, 1, 1, b'1234')
             if result is not None:
@@ -115,6 +141,10 @@ class TestChooseWindow(BaseTest):
         boss = run('select_tab', {'tab': 7})
         boss.tab_for_id.assert_called_once_with(7)
         boss.set_active_window.assert_called_once_with(boss.tab_for_id.return_value.active_window, switch_os_window_if_needed=True)
+        # nothing else to switch to
+        boss = run('select_window', None, items=())
+        boss.run_kitten_with_metadata.assert_not_called()
+        boss.ring_bell_if_allowed.assert_called_once()
         for args in (('--bad',), ('--float-spec', 'size=bad')):
             boss = run('select_tab', None, *args)
             boss.show_error.assert_called_once()

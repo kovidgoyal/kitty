@@ -66,7 +66,6 @@ class ChooserData(TypedDict):
     # Items are in order of sections, one section per OS window
     items: list[Item]
     sections: list[Section]
-    preselect: int
 
 
 def tabs_by_recent_use(tm: 'TabManager') -> Iterator['Tab']:
@@ -193,8 +192,11 @@ def collect_chooser_data(boss: 'Boss', kind: Kind, max_capture_time: float = MAX
     """
     The data shown by the kitten and the thumbnails, by image id. Must be called
     before the window of the kitten is created, as it would be in the thumbnails.
+    The current tab or window is not included, as there is no point switching to it.
     """
     current = boss.active_tab_manager
+    current_tab = None if current is None else current.active_tab
+    current_window = None if current is None else current.active_window
     items: list[Item] = []
     tabs: list['Tab'] = []
     sections: list[Section] = []
@@ -203,25 +205,22 @@ def collect_chooser_data(boss: 'Boss', kind: Kind, max_capture_time: float = MAX
             before = len(items)
             if kind == 'tab':
                 for tab in tabs_by_recent_use(tm):
+                    if tab is current_tab:
+                        continue
                     items.append(item_for_tab(tab))
                     tabs.append(tab)
             else:
                 for w in windows_by_recent_use(tm):
-                    if (t := w.tabref()) is not None:
+                    if w is not current_window and (t := w.tabref()) is not None:
                         items.append(item_for_window(w))
                         tabs.append(t)
             if count := len(items) - before:
                 at = tm.active_tab
                 sections.append({'title': 'This OS window' if tm is current else f'OS window: {at.effective_title if at else ""}', 'count': count})
     return (
-        {'kind': kind, 'items': items, 'sections': sections, 'preselect': preselected_index(len(items))},
+        {'kind': kind, 'items': items, 'sections': sections},
         capture_thumbnails(kind, items, tabs, max_capture_time),
     )
-
-
-def preselected_index(num_items: int) -> int:
-    "The previously used tab or window, the current one is first, so that opening the chooser and pressing Enter toggles between two"
-    return min(1, max(0, num_items - 1))
 
 
 def capture_thumbnails(kind: Kind, items: Sequence[Item], tabs: Sequence['Tab'], max_capture_time: float) -> dict[int, Thumbnail]:

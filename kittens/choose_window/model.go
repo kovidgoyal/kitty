@@ -43,10 +43,9 @@ type Section struct {
 }
 
 type InputData struct {
-	Kind      string    `json:"kind"`
-	Items     []Item    `json:"items"`
-	Sections  []Section `json:"sections"`
-	Preselect int       `json:"preselect"`
+	Kind     string    `json:"kind"`
+	Items    []Item    `json:"items"`
+	Sections []Section `json:"sections"`
 }
 
 // match is an item matching the current query

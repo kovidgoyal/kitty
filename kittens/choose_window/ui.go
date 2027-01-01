@@ -69,7 +69,6 @@ func new_handler(lp *loop.Loop, conf *Config, input *InputData) *Handler {
 	for i := range input.Items {
 		h.matches = append(h.matches, match{Item: &input.Items[i]})
 	}
-	h.current = max(0, min(input.Preselect, len(h.matches)-1))
 	h.want_current_visible = true
 	h.grid = tile_grid.Grid{
 		Scroller:  scrolling.Scroller{Id: grid_region_id, Paint: h.paint_grid_line},
@@ -93,9 +92,6 @@ func (h *Handler) set_query(q string) error {
 	}
 	h.query, h.matches = q, matches
 	h.current = 0
-	if q == "" {
-		h.current = max(0, min(h.input.Preselect, len(h.matches)-1))
-	}
 	h.hovered_pane = nil
 	h.grid.Scroller.SetPosition(0)
 	h.want_current_visible = true
