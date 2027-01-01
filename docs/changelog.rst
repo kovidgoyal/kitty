@@ -381,6 +381,10 @@ Detailed list of changes
   the wrong place after the window is resized or the cursor is moved to an earlier
   line of it
 
+- choose-files kitten: Fix the global gitignore file not being used when the value
+  of ``core.excludesfile`` in :file:`~/.gitconfig` is quoted or followed by a
+  comment
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

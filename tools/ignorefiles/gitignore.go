@@ -313,6 +313,41 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 	return
 }
 
+// parse_gitconfig_value removes the quotes, escapes and trailing comment from
+// the value of a git config key, see the Syntax section of man git-config
+func parse_gitconfig_value(raw string) string {
+	raw = strings.TrimSpace(raw)
+	ans := strings.Builder{}
+	in_quotes, length := false, 0 // length excludes trailing unquoted whitespace
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		switch {
+		case ch == '"':
+			in_quotes = !in_quotes
+			length = ans.Len()
+			continue
+		case !in_quotes && (ch == '#' || ch == ';'):
+			return ans.String()[:length]
+		case !in_quotes && (ch == ' ' || ch == '\t'):
+			ans.WriteByte(ch)
+			continue
+		case ch == '\\' && i+1 < len(raw):
+			i++
+			switch ch = raw[i]; ch {
+			case 'n':
+				ch = '\n'
+			case 't':
+				ch = '\t'
+			case 'b':
+				ch = '\b'
+			}
+		}
+		ans.WriteByte(ch)
+		length = ans.Len()
+	}
+	return ans.String()[:length]
+}
+
 func get_global_gitconfig_excludesfile() (ans string) {
 	return _get_global_gitconfig_excludesfile(utils.Expanduser("~/.gitconfig"))
 }
@@ -334,7 +369,7 @@ func _get_global_gitconfig_excludesfile(home_gitconfig string) (ans string) {
 						continue
 					}
 					if k, rest, found := strings.Cut(line, "="); found && strings.ToLower(strings.TrimSpace(k)) == `excludesfile` {
-						ans = strings.TrimSpace(rest)
+						ans = parse_gitconfig_value(rest)
 						ans = utils.Expanduser(ans)
 						if !filepath.IsAbs(ans) {
 							if a, err := filepath.Abs(ans); err != nil {

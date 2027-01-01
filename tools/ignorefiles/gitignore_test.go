@@ -226,4 +226,20 @@ excludesfile = ~/global-gitignore
 	if ef := _get_global_gitconfig_excludesfile(gc); ef != utils.Expanduser("~/global-gitignore") {
 		t.Fatalf("global gitconfig excludes file incorrect: %s != %s", utils.Expanduser("~/global-gitignore"), ef)
 	}
+
+	for raw, expected := range map[string]string{
+		`"~/quoted"`:          "~/quoted",
+		`~/comment # a`:       "~/comment",
+		`~/comment;a`:         "~/comment",
+		`"~/a #;b" ; comment`: "~/a #;b",
+		`~/with space `:       "~/with space",
+		`"~/trailing " # a`:   "~/trailing ",
+		`~/partly" quo"ted`:   "~/partly quoted",
+		`"~/a\\b\"c\td"`:      "~/a\\b\"c\td",
+	} {
+		os.WriteFile(gc, []byte("[core]\n\texcludesfile = "+raw+"\n"), 0600)
+		if diff := cmp.Diff(utils.Expanduser(expected), _get_global_gitconfig_excludesfile(gc)); diff != "" {
+			t.Fatalf("global gitconfig excludes file incorrect for value: %s\n%s", raw, diff)
+		}
+	}
 }
