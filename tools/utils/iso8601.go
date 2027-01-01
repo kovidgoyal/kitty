@@ -161,7 +161,7 @@ func ISO8601Parse(raw string) (time.Time, error) {
 		seconds := tzhour*3600 + tzminute*60
 		loc = time.FixedZone("", tzsign*seconds)
 	}
-	return time.Date(year, time.Month(month), day, hour, minute, second, int(nsec), loc), err
+	return time.Date(year, time.Month(month), day, hour, minute, second, int(nsec), loc), nil
 }
 
 func ISO8601Format(x time.Time) string {
