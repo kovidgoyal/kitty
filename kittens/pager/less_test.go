@@ -1512,6 +1512,25 @@ func TestEmptyMatches(t *testing.T) {
 	}
 }
 
+func TestEditInHomeDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, "notes")
+	if err := os.WriteFile(path, []byte("from home\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := selection_app(t, "zero\n", 40, 2)
+	press(t, a, ":")
+	if err := a.on_text("e ~/notes", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() })
+	if a.name != path || source_data(a.src) != "from home\n" {
+		t.Fatalf("%q %q is shown, with the message %q", a.name, source_data(a.src), a.message)
+	}
+}
+
 func TestFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) string {
