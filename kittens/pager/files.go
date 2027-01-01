@@ -138,6 +138,8 @@ func (self *app) edit_file(path string) error {
 		}
 		return self.show_file_at(fl.current, true)
 	}
+	// there is no shell to expand it, as for :write
+	path = utils.Expanduser(path)
 	if i := slices.Index(fl.paths, path); i > -1 {
 		return self.show_file(i)
 	}
