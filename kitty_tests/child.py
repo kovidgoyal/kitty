@@ -14,8 +14,8 @@ from select import select
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-from kitty.child import Child, KittyWrapper, children_of_process, cmdline_of_pid, cwd_of_process, memory_used_by_process_tree_rooted_at
-from kitty.constants import is_macos, kitten_exe, kitty_exe
+from kitty.child import Child, KittyWrapper, children_of_process, cmdline_of_pid, cwd_of_process, memory_used_by_process_tree_rooted_at, process_group_map
+from kitty.constants import is_linux, is_macos, kitten_exe, kitty_exe
 
 from .base import BaseTest
 
@@ -126,6 +126,36 @@ time.sleep(300)
             self.assertGreater(mem_walk, 0)
         finally:
             self._terminate(child)
+
+
+class ProcessGroupTest(BaseTest):
+    def test_process_group_map_process_names(self):
+        if not is_linux:
+            self.skipTest('The name of a process is set using /proc/self/comm')
+        # tmux names its client "tmux: client" and Linux truncates names to 15
+        # bytes, which can be in the middle of a UTF-8 character
+        for name in (b'tmux: client', b'a) b c', b'a b c 1 d', b'a\xff'):
+            with self.subTest(name=name):
+                # In its own group, so that its group is not the pid of its parent
+                p = spawn_and_wait_for_ready(
+                    f"""\
+import os, sys, time
+os.setpgid(0, 0)
+with open('/proc/self/comm', 'wb') as f:
+    f.write({name!r})
+sys.stdout.write("ready\\n")
+sys.stdout.flush()
+time.sleep(300)
+""",
+                    'named process',
+                )
+                try:
+                    with open(f'/proc/{p.pid}/comm', 'rb') as f:
+                        self.ae(f.read(), name + b'\n')
+                    self.ae(process_group_map()[p.pid], [p.pid])
+                finally:
+                    p.terminate()
+                    p.wait()
 
 
 class ChildRootTest(BaseTest):

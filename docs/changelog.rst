@@ -429,6 +429,11 @@ Detailed list of changes
 - kittens: Fix ``~`` not being expanded in paths when the ``HOME`` environment
   variable is not set
 
+- Linux: Fix the program running in a window not being detected when its process
+  name contains spaces, as with tmux, or when any process on the system has a name
+  that is not valid UTF-8. This caused the wrong working directory to be used for
+  new windows and signals to be sent to the shell instead of the program
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
