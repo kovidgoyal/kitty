@@ -23,7 +23,7 @@ func TestPanicInGoRoutineIsRecovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler{lp: lp, logical_lines: &LogicalLines{columns: 80}, image_count: 1}
+	h := Handler{lp: lp, logical_lines: &LogicalLines{columns: 80}, images_loaded: true}
 	h.screen_size.cell_width = 10
 	h.resize_all_images_if_needed()
 	buf := make([]byte, 4096)

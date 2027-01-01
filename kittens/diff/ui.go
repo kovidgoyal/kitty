@@ -104,6 +104,7 @@ type Handler struct {
 	current_search_is_regex, current_search_is_backward bool
 	largest_line_number                                 int
 	images_resized_to                                   graphics.Size
+	images_loaded                                       bool
 }
 
 func (self *Handler) calculate_statistics() {
@@ -326,7 +327,7 @@ func (self *Handler) resize_all_images_if_needed() {
 		Width:  available_cols * self.screen_size.cell_width,
 		Height: self.screen_size.num_lines * 2 * self.screen_size.cell_height,
 	}
-	if sz != self.images_resized_to && self.image_count > 0 {
+	if sz != self.images_resized_to && self.images_loaded {
 		go func() {
 			defer self.lp.RecoverFromPanicInGoRoutine()
 			image_collection.ResizeForPageSize(sz.Width, sz.Height)
@@ -378,7 +379,10 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 	case IMAGE_RESIZE:
 		self.images_resized_to = r.page_size
 		return self.rerender_diff()
-	case IMAGE_LOAD, HIGHLIGHT:
+	case IMAGE_LOAD:
+		self.images_loaded = true
+		return self.rerender_diff()
+	case HIGHLIGHT:
 		return self.rerender_diff()
 	}
 	return nil

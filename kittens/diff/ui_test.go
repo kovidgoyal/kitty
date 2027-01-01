@@ -3,6 +3,9 @@
 package diff
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,4 +171,46 @@ func TestDrawingDoesNotWaitForImages(t *testing.T) {
 	}
 	f.Close()
 	<-loaded
+}
+
+func TestImagesAreResizedAfterLoading(t *testing.T) {
+	use_defaults(t)
+	defer func(c *graphics.ImageCollection) { image_collection = c }(image_collection)
+	image_collection = graphics.NewImageCollection()
+	buf := bytes.Buffer{}
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	path := write_file(t, t.TempDir(), "image.png", buf.String())
+	image_collection.AddPaths(path)
+	lp, err := loop.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler{lp: lp, async_results: make(chan AsyncResult, 2), image_count: 1, logical_lines: &LogicalLines{columns: 80, margin_size: 3}}
+	h.screen_size = screen_size{rows: 25, columns: 80, num_lines: 24, cell_width: 10, cell_height: 20}
+	handle := func(r AsyncResult) {
+		if err := h.handle_async_result(r); err != nil {
+			t.Fatal(err)
+		}
+		h.resize_all_images_if_needed()
+	}
+	// the diff is drawn before any image is loaded
+	h.resize_all_images_if_needed()
+	select {
+	case r := <-h.async_results:
+		handle(r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	image_collection.LoadAll()
+	handle(AsyncResult{rtype: IMAGE_LOAD})
+	select {
+	case r := <-h.async_results:
+		handle(r)
+	case <-time.After(5 * time.Second):
+		t.Fatal("images not resized after loading")
+	}
+	if _, err := image_collection.GetSizeIfAvailable(path, h.images_resized_to); err != nil {
+		t.Fatal(err)
+	}
 }
