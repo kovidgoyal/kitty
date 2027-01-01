@@ -13,12 +13,12 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import chain
 from math import isfinite
-from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict, TypeVar, cast
 
 from .constants import appname, is_wayland
 from .fast_data_types import WINDOW_FULLSCREEN, WINDOW_MAXIMIZED, WINDOW_MINIMIZED, get_os_window_geometry
 from .layout.interface import all_layouts
-from .types import DockScope, FloatSpec, OverlayType, parse_dock_spec, parse_float_spec
+from .types import DockScope, DockSpec, FloatSpec, OverlayType, parse_dock_spec, parse_float_spec
 from .utils import log_error, sanitize_control_codes
 from .window_list import WindowGroup
 
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 LAYOUT_VERSION = 1
 MAX_LAYOUT_SIZE = 1024 * 1024  # must be the same as max_layout_size in protocol.go
 MAX_TEXT_LENGTH = 4096
+Spec = TypeVar('Spec', DockSpec, FloatSpec)
 MAX_LAYOUT_NAME_LENGTH = 200
 MAX_SPLITS_DEPTH = 100
 MAX_LENGTH = 100000  # for sizes and positions
@@ -385,30 +386,37 @@ def read_window(x: JSONValue) -> WindowLayout:
     return ans
 
 
-def read_float_spec(x: JSONValue) -> FloatSpec:
+def read_spec(what: str, x: JSONValue, spec: Spec, apply: Callable[[str, Spec], Spec]) -> Spec:
     """
     The daemon does not interpret layouts, so this can be from a newer kitty.
     Settings, or values of them, that this version does not know are ignored, as
     the window is still usable without them.
     """
-    ans = FloatSpec()
     ignored: list[str] = []
     for setting in as_text(x).split():
         try:
-            ans = parse_float_spec(setting, base=ans)
+            spec = apply(setting, spec)
         except ValueError:
             ignored.append(setting)
     if ignored:
-        log_error(f'Ignoring unknown settings of a floating window received from the daemon of a domain: {" ".join(ignored)!r}')
+        log_error(f'Ignoring unknown settings of a {what} window received from the daemon of a domain: {" ".join(ignored)!r}')
+    return spec
+
+
+def read_dock_spec(x: JSONValue) -> DockSpec:
+    return read_spec('docked', x, DockSpec(), lambda setting, base: parse_dock_spec(setting, base=base))
+
+
+def read_float_spec(x: JSONValue) -> FloatSpec:
     # a modal window would prevent the rest from being used
-    return ans._replace(modal=False)
+    return read_spec('floating', x, FloatSpec(), lambda setting, base: parse_float_spec(setting, base=base))._replace(modal=False)
 
 
 def read_group(x: JSONValue) -> GroupLayout:
     raw = as_object(x)
     ans: GroupLayout = {'windows': [read_window(w) for w in as_list(raw['windows'])]}
     if 'dock' in raw:
-        ans['dock'] = parse_dock_spec(as_text(raw['dock'])).as_spec_string
+        ans['dock'] = read_dock_spec(raw['dock']).as_spec_string
     elif 'float' in raw:
         ans['float'] = read_float_spec(raw['float']).as_spec_string
     else:

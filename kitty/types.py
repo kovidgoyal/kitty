@@ -156,12 +156,13 @@ def parse_dock_size(size: str) -> tuple[float, bool]:
     return cells, False
 
 
-def parse_dock_spec(*settings: str) -> DockSpec:
+def parse_dock_spec(*settings: str, base: DockSpec = DockSpec()) -> DockSpec:
     """
     Parse the settings of launch --dock-spec. Each string contains settings of
     the form key=value separated by spaces, later settings override earlier ones.
+    The settings are applied to base.
     """
-    ans = DockSpec()
+    ans = base
     for key, val in iter_spec_settings('dock', settings):
         match key:
             case 'edge':

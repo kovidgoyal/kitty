@@ -585,14 +585,25 @@ class TestDomainLayout(BaseTest):
             lambda d, t, g, s: g['windows'][0].update(id='1'),
             lambda d, t, g, s: g['windows'][0].update(uid=[]),
             lambda d, t, g, s: g['windows'][0].update(padding={'left': float('nan')}),
-            lambda d, t, g, s: g.update(dock='edge=top size=x', scope='tab'),
+            lambda d, t, g, s: g.update(dock=1, scope='tab'),
             lambda d, t, g, s: g.update(dock='edge=top size=1', scope='nope'),
             lambda d, t, g, s: g.update(float=1, scope='tab'),
             lambda d, t, g, s: g.update(float='size=1x1', scope='nope'),
         ):
             self.assertIsNone(modified(f))
             self.ae(len(self.errors), 1)
-        # settings of floating windows from newer versions of kitty are ignored, the rest are used
+        # settings of docked and floating windows from newer versions of kitty are ignored, the rest are used
+        for spec, expected, num_errors in (
+            ('edge=top new-setting=1 size=3', 'edge=top size=3', 1),
+            ('edge=middle size=20% flag focusable=no', 'size=20% focusable=no', 1),
+            ('edge=top size=x', 'edge=top', 1),
+            ('edge=left size=2', 'edge=left size=2', 0),
+        ):
+            with self.subTest(dock=spec):
+                doc = modified(lambda d, t, g, s: g.update(dock=spec, scope='tab'))
+                assert doc is not None
+                self.ae((doc['tabs'][0]['groups'][0]['dock'], len(self.errors)), (parse_dock_spec(expected).as_spec_string, num_errors))
+                self.ae(uids_in(doc), uids_in(good))
         for spec, expected, num_errors in (
             ('size=10x5 new-setting=1 anchor=top', 'size=10x5 anchor=top', 1),
             ('border-style=new size=10x5 flag other=2', 'size=10x5', 1),
