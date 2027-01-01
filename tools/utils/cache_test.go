@@ -71,3 +71,21 @@ func TestLRUCacheOverwriteDoesNotDuplicateOrder(t *testing.T) {
 		t.Fatalf("expected lru list len 2, got %d", c.lru.Len())
 	}
 }
+
+func TestLRUCacheUseRefreshesEntry(t *testing.T) {
+	c := NewLRUCache[string, int](2)
+	c.Set("a", 1)
+	c.Set("b", 2)
+	c.Get("a")
+	c.Set("c", 3) // evicts b
+	c.Set("a", 4)
+	c.Set("d", 5) // evicts c
+	if v, ok := c.Get("a"); !ok || v != 4 {
+		t.Fatalf("expected recently used key a=4 to remain cached, got %d, %v", v, ok)
+	}
+	for _, key := range []string{"b", "c"} {
+		if _, ok := c.Get(key); ok {
+			t.Fatalf("expected least recently used key %s to be evicted", key)
+		}
+	}
+}

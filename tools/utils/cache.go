@@ -10,77 +10,73 @@ import (
 
 var _ = fmt.Print
 
+type lru_entry[K comparable, V any] struct {
+	key K
+	val V
+}
+
 type LRUCache[K comparable, V any] struct {
-	data     map[K]V
-	lock     sync.RWMutex
+	data     map[K]*list.Element // values are *lru_entry[K, V]
+	lock     sync.Mutex
 	max_size int
-	lru      *list.List
+	lru      *list.List // most recently used at the front
 }
 
 func NewLRUCache[K comparable, V any](max_size int) *LRUCache[K, V] {
-	ans := LRUCache[K, V]{data: map[K]V{}, max_size: max_size, lru: list.New()}
+	ans := LRUCache[K, V]{data: map[K]*list.Element{}, max_size: max_size, lru: list.New()}
 	return &ans
 }
 
 func (self *LRUCache[K, V]) Clear() {
 	self.lock.Lock()
+	defer self.lock.Unlock()
 	clear(self.data)
 	self.lru.Init()
-	self.lock.Unlock()
-}
-
-func (self *LRUCache[K, V]) store_locked(key K, val V) {
-	if _, exists := self.data[key]; exists {
-		self.data[key] = val
-		return
-	}
-	self.data[key] = val
-	self.lru.PushFront(key)
-	if self.max_size > 0 && self.lru.Len() > self.max_size {
-		k := self.lru.Remove(self.lru.Back())
-		delete(self.data, k.(K))
-	}
 }
 
 func (self *LRUCache[K, V]) Get(key K) (ans V, found bool) {
-	self.lock.RLock()
-	ans, found = self.data[key]
-	self.lock.RUnlock()
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	e, found := self.data[key]
+	if found {
+		self.lru.MoveToFront(e)
+		ans = e.Value.(*lru_entry[K, V]).val
+	}
 	return
 }
 
 func (self *LRUCache[K, V]) Set(key K, val V) {
 	self.lock.Lock()
-	self.store_locked(key, val)
-	self.lock.Unlock()
+	defer self.lock.Unlock()
+	if e, found := self.data[key]; found {
+		e.Value.(*lru_entry[K, V]).val = val
+		self.lru.MoveToFront(e)
+		return
+	}
+	self.data[key] = self.lru.PushFront(&lru_entry[K, V]{key, val})
+	if self.max_size > 0 && self.lru.Len() > self.max_size {
+		oldest := self.lru.Remove(self.lru.Back()).(*lru_entry[K, V])
+		delete(self.data, oldest.key)
+	}
 }
 
 func (self *LRUCache[K, V]) GetOrCreate(key K, create func(key K) (V, error)) (V, error) {
-	self.lock.RLock()
-	ans, found := self.data[key]
-	self.lock.RUnlock()
-	if found {
+	if ans, found := self.Get(key); found {
 		return ans, nil
 	}
+	// create is called without the lock held as it can be slow
 	ans, err := create(key)
 	if err == nil {
-		self.lock.Lock()
-		self.store_locked(key, ans)
-		self.lock.Unlock()
+		self.Set(key, ans)
 	}
 	return ans, err
 }
 
 func (self *LRUCache[K, V]) MustGetOrCreate(key K, create func(key K) V) V {
-	self.lock.RLock()
-	ans, found := self.data[key]
-	self.lock.RUnlock()
-	if found {
+	if ans, found := self.Get(key); found {
 		return ans
 	}
-	ans = create(key)
-	self.lock.Lock()
-	self.store_locked(key, ans)
-	self.lock.Unlock()
+	ans := create(key)
+	self.Set(key, ans)
 	return ans
 }
