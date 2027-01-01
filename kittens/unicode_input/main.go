@@ -359,10 +359,13 @@ func (self *handler) draw_screen() {
 	default:
 		writeln("Enter the index for the character you want from the list below")
 	}
-	self.rl.RedrawNonAtomic()
+	cursor_line, num_lines := self.rl.DrawAtCursor()
 	self.lp.AllowLineWrapping(false)
 	self.lp.SaveCursorPosition()
 	defer self.lp.RestoreCursorPosition()
+	// Everything else goes below the last line of the typed text
+	self.lp.MoveCursorVertically(num_lines - 1 - cursor_line)
+	y += num_lines - 1
 	writeln()
 	writeln(self.choice_line)
 	sz, _ := self.lp.ScreenSize()

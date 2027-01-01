@@ -368,6 +368,12 @@ Detailed list of changes
 - kittens: Fix the Enter, arrow, Home, End, Page Up/Down, Insert and Delete keys
   on the numeric keypad being ignored
 
+- unicode-input, choose-app, choose-files and choose-fonts kittens: Fix text
+  that is too long for one line being drawn over the lines above it as it is
+  typed, and the cursor being in the wrong place after a resize. In the
+  unicode-input kitten, also fix the table of characters scrolling the screen
+  or covering such text
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

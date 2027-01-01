@@ -225,7 +225,7 @@ func (h *Handler) draw_command_screen() {
 		h.styled(accent_style, "%F") + " by all the files and " + h.styled(accent_style, "%u") + ", " + h.styled(accent_style, "%U") +
 		" by URLs. Without them, the file is added at the end.")
 	lp.Println()
-	h.cmd_rl.RedrawNonAtomic()
+	h.cmd_rl.DrawAtCursor()
 	lp.AllowLineWrapping(false)
 
 	lp.SaveCursorPosition()
