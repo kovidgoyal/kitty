@@ -315,7 +315,7 @@ func TestSaveThemeErrors(t *testing.T) {
 		if err == nil {
 			t.Fatalf("No error when saving to %s", path)
 		}
-		if msg := err.Error(); !strings.Contains(msg, "Failed to save "+path+": ") || strings.Contains(msg, "atomic-write") {
+		if msg := err.Error(); !strings.Contains(msg, "Failed to save "+path+": ") || strings.Contains(msg, ".kitty-tmp-") {
 			t.Fatalf("Unexpected error message: %s", msg)
 		}
 	}

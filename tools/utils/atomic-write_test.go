@@ -4,6 +4,7 @@ package utils
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,96 @@ func TestAtomicWriteFileSymlinkFailure(t *testing.T) {
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "link" {
 				t.Fatalf("Stray files left behind after failed write: %v %v", entries, err)
 			}
+		})
+	}
+}
+
+func TestUpdateFileContents(t *testing.T) {
+	check := func(name string, must_be_in_place bool, setup func(t *testing.T, path string) error) {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, []byte("original"), 0o640); err != nil {
+				if errors.Is(err, syscall.ENAMETOOLONG) {
+					t.Skip("The filesystem does not support such long file names")
+				}
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o640); err != nil { // in case of an unusual umask
+				t.Fatal(err)
+			}
+			if err := setup(t, path); err != nil {
+				t.Fatal(err)
+			}
+			before, serr := os.Stat(path)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, contents := range []string{"longer than the original", "short", ""} {
+				if err := UpdateFileContents(path, []byte(contents), 0o640); err != nil {
+					t.Fatal(err)
+				}
+				assert_file_contents(t, path, contents)
+			}
+			after, err := os.Stat(path)
+			if err != nil || after.Mode().Perm() != 0o640 {
+				t.Fatalf("Incorrect permissions: %v %v", after, err)
+			}
+			if must_be_in_place && !os.SameFile(before, after) {
+				t.Fatal("The file was replaced instead of being written in place")
+			}
+			expected := len(entries)
+			if serr != nil {
+				expected++ // the file was created
+			} else {
+				b, a := before.Sys().(*syscall.Stat_t), after.Sys().(*syscall.Stat_t)
+				if a.Uid != b.Uid || a.Gid != b.Gid {
+					t.Fatalf("Owner changed from %d:%d to %d:%d", b.Uid, b.Gid, a.Uid, a.Gid)
+				}
+			}
+			if entries, err = os.ReadDir(dir); err != nil || len(entries) != expected {
+				t.Fatalf("Stray files left behind: %v %v", entries, err)
+			}
+		})
+	}
+	nothing := func(*testing.T, string) error { return nil }
+	check("plain", false, nothing)
+	check(strings.Repeat("a", 255), false, nothing)
+	check("other-group", false, func(t *testing.T, path string) error {
+		groups, err := os.Getgroups()
+		for _, gid := range groups {
+			// changing the group can fail in a user namespace
+			if gid != os.Getegid() && os.Chown(path, -1, gid) == nil {
+				break
+			}
+		}
+		return err
+	})
+	check("missing", false, func(_ *testing.T, path string) error { return os.Remove(path) })
+	check("hardlinked", true, func(_ *testing.T, path string) error { return os.Link(path, path+"2") })
+	t.Run("replaced", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(path, []byte("original"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		original, err := os.Open(path) // while it is open its inode cannot be reused
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer original.Close()
+		if err = UpdateFileContents(path, []byte("changed"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := io.ReadAll(original); err != nil || string(data) != "original" {
+			t.Fatalf("The file was written in place instead of being replaced: %q %v", data, err)
+		}
+	})
+	if os.Geteuid() != 0 { // root can write to all directories
+		check("unwritable-dir", true, func(t *testing.T, path string) error {
+			dir := filepath.Dir(path)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			return os.Chmod(dir, 0o500)
 		})
 	}
 }
