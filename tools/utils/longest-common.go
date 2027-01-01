@@ -58,21 +58,25 @@ func LongestCommon(next func() (string, bool), prefix bool) string {
 			return ""
 		}
 		if prefix {
+			matched := max_len
 			for i := range max_len {
 				if xfix[i] != q[i] {
-					xfix = xfix[:i]
+					matched = i
 					break
 				}
 			}
+			xfix = xfix[:matched]
 		} else {
+			matched := max_len
 			for i := range max_len {
 				xi := xfix_len - i - 1
 				si := q_len - i - 1
 				if xfix[xi] != q[si] {
-					xfix = xfix[xi+1:]
+					matched = i
 					break
 				}
 			}
+			xfix = xfix[xfix_len-matched:]
 		}
 	}
 	return xfix

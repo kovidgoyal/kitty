@@ -17,5 +17,18 @@ func TestLongestCommon(t *testing.T) {
 		}
 	}
 	p("abc", "abc", "abcd")
+	p("abc", "abcd", "abc")
 	p("", "abc", "xy")
+	p("", "abc", "")
+
+	s := func(expected string, items ...string) {
+		actual := Suffix(items)
+		if actual != expected {
+			t.Fatalf("Failed with %#v\nExpected: %#v\nActual:   %#v", items, expected, actual)
+		}
+	}
+	s("def", "def", "abcdef")
+	s("def", "abcdef", "def")
+	s("", "abc", "xy")
+	s("", "abc", "")
 }
