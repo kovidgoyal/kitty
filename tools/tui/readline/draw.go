@@ -139,11 +139,14 @@ func (self *Readline) get_screen_lines() []*ScreenLine {
 	return ans
 }
 
-func (self *Readline) redraw() {
+// redraw returns the screen line the cursor was left on, counting from the
+// first line drawn, and the number of screen lines drawn, including those of
+// the completions.
+func (self *Readline) redraw() (cursor_line, num_lines int) {
 	// The screen could have been resized since the last draw
 	self.update_current_screen_size()
 	if self.screen_width < 4 {
-		return
+		return 0, 1
 	}
 	if self.cursor_y > 0 {
 		self.loop.MoveCursorVertically(-self.cursor_y)
@@ -219,15 +222,21 @@ func (self *Readline) redraw() {
 			cursor_y++
 		}
 	}
+	num_lines = len(prompt_lines)
+	completion_lines_below := 0
 	if !render_completion_above {
-		move_cursor_up_by += render_completion_lines()
+		completion_lines_below = render_completion_lines()
+		move_cursor_up_by += completion_lines_below
+		num_lines += completion_lines_below
 	}
 	self.loop.MoveCursorVertically(-move_cursor_up_by)
 	self.loop.QueueWriteString("\r")
 	self.loop.MoveCursorHorizontally(final_cursor_x)
-	self.cursor_y = 0
-	cursor_y -= move_cursor_up_by
-	if cursor_y > 0 {
-		self.cursor_y = cursor_y
+	self.cursor_y = max(0, cursor_y+completion_lines_below-move_cursor_up_by)
+	cursor_line = self.cursor_y
+	if render_completion_above && completion_needs_render {
+		cursor_line += len(csl)
+		num_lines += len(csl)
 	}
+	return
 }

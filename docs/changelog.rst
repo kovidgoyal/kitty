@@ -374,6 +374,9 @@ Detailed list of changes
   unicode-input kitten, also fix the table of characters scrolling the screen
   or covering such text
 
+- kittens: Fix a line of text with a list of completions below it being redrawn
+  from the wrong line once the text wrapped
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

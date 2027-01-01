@@ -124,7 +124,9 @@ type Readline struct {
 	// The number of lines after the initial line on the screen
 	cursor_y                    int
 	screen_width, screen_height int
-	last_yank_extent            struct {
+	// the number of screen lines used by the last DrawAtBottom()
+	lines_at_bottom  int
+	last_yank_extent struct {
 		start, end Position
 	}
 	bracketed_paste_buffer strings.Builder
@@ -238,19 +240,12 @@ func (self *Readline) RedrawNonAtomic() {
 // DrawAtCursor draws the prompt and text starting at the current line, unlike
 // RedrawNonAtomic(), which draws over what was drawn before, starting above the
 // current line if the cursor was not on the first line of the text. For use
-// when the screen has been cleared. Returns the screen line of the text the
-// cursor was left on, counting from zero, and the number of screen lines used,
-// for drawing below the text.
+// when the screen has been cleared. Returns the screen line the cursor was
+// left on, counting from the first line drawn, and the number of screen lines
+// drawn, including completions, for drawing below them.
 func (self *Readline) DrawAtCursor() (cursor_line, num_lines int) {
 	self.cursor_y = 0
-	self.redraw()
-	lines := self.get_screen_lines()
-	for i, sl := range lines {
-		if sl.CursorCell > -1 {
-			cursor_line = i
-		}
-	}
-	return cursor_line, len(lines)
+	return self.redraw()
 }
 
 func (self *Readline) OnKeyEvent(event *loop.KeyEvent) error {
