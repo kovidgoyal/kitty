@@ -39,4 +39,12 @@ func TestISO8601(t *testing.T) {
 	tt("20231113 0705", time.Date(2023, 11, 13, 7, 5, 0, 0, time.UTC))
 	tt("2023-11-13T07:23:01+05", time.Date(2023, 11, 13, 7, 23, 1, 0, time.FixedZone("", 5*3600)))
 	tt("2023-11-13T07:23:01-04", time.Date(2023, 11, 13, 7, 23, 1, 0, time.FixedZone("", -4*3600)))
+	tt("2023-11-13T07:23:01+0530", time.Date(2023, 11, 13, 7, 23, 1, 0, time.FixedZone("", 5*3600+30*60)))
+
+	for _, suffix := range []string{"+5", "+24", "+05:", "+05:3", "+053", "+05:xx", "+05 junk", "+05:60"} {
+		raw := "2023-11-13T07:23:01" + suffix
+		if actual, err := ISO8601Parse(raw); err == nil {
+			t.Fatalf("Parsing: %#v did not fail, got: %s", raw, actual)
+		}
+	}
 }

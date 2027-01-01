@@ -150,13 +150,18 @@ func ISO8601Parse(raw string) (time.Time, error) {
 	if tzsign != 0 {
 		raw = raw[1:]
 		tzhour, err = required_number(2)
-		if err != nil {
+		if err != nil || tzhour > 23 {
 			return errf("timestamp has invalid timezone hour")
 		}
-		optional_separator(':')
-		tzminute, err = required_number(2)
-		if err != nil {
-			tzminute = 0
+		// minutes are optional, but must be valid if anything follows the hour
+		if len(raw) > 0 {
+			if raw[0] == ':' {
+				raw = raw[1:]
+			}
+			tzminute, err = required_number(2)
+			if err != nil || tzminute > 59 {
+				return errf("timestamp has invalid timezone minute")
+			}
 		}
 		seconds := tzhour*3600 + tzminute*60
 		loc = time.FixedZone("", tzsign*seconds)
