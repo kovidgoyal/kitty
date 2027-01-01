@@ -403,6 +403,11 @@ Detailed list of changes
 - choose-files kitten: Follow ``include`` and ``includeIf`` directives in git
   config files when looking for ``core.excludesfile``
 
+- kittens: Fix truncating text (and counting wrapped lines) to the wrong byte
+  offset, splitting multi-byte characters, or panicking when it contains
+  BEL-terminated OSC sequences, escaped escapes in ST-terminated sequences,
+  single-character escape codes or invalid UTF-8
+
 - macOS: Clipboard protocol: Allow programs to copy files to and paste files from
   native applications, such as Finder, using the ``text/uri-list`` MIME type
   (:disc:`10317`)

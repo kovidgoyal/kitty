@@ -138,6 +138,35 @@ func TestWCSWidth(t *testing.T) {
 	truncate("a\x1b[3bbc", 5, "a\x1b[3bb", 5)
 }
 
+func TestTruncateEscapeCodeOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		text           string
+		limit          int
+		expected       string
+		expected_width int
+	}{
+		{"\x1b]8;;https://example.com\x07ab", 1, "\x1b]8;;https://example.com\x07a", 1},
+		{"\xc2\x9d8;;https://example.com\x07ab", 1, "\xc2\x9d8;;https://example.com\x07a", 1},
+		{"\x1b]8;;https://example.com\x1b\\ab", 1, "\x1b]8;;https://example.com\x1b\\a", 1},
+		{"\xc2\x9d8;;https://example.com\xc2\x9cab", 1, "\xc2\x9d8;;https://example.com\xc2\x9ca", 1},
+		{"a\x1b_b\x1b\x1b\x1bc\x1b\\de", 2, "a\x1b_b\x1b\x1b\x1bc\x1b\\d", 2},
+		{"\x1b7ab", 1, "\x1b7a", 1},
+		{"a\x1b\x1b[7bb", 2, "a\x1b", 1},
+		{"a\xc2\x9b7bb", 2, "a", 1},
+		{"\x1b]8;;x\x07a\x1b[1bb", 1, "\x1b]8;;x\x07a", 1},
+		{"\xffab", 1, "\xffa", 1},
+		{"\x1b]8;;https://example.com\x07a🌷\ufe0eb", 2, "\x1b]8;;https://example.com\x07a🌷\ufe0e", 2},
+		{"\x1b]8;;https://example.com\x07a🌷b", 2, "\x1b]8;;https://example.com\x07a", 1},
+		{"a\x1b]8;;\x07\x1b]8;;\x07\x1b]8;;\x07bc", 2, "a\x1b]8;;\x07\x1b]8;;\x07\x1b]8;;\x07b", 2},
+	} {
+		actual, actual_width := TruncateToVisualLengthWithWidth(tc.text, tc.limit)
+		if actual != tc.expected || actual_width != tc.expected_width {
+			t.Errorf("TruncateToVisualLengthWithWidth(%q, %d) = (%q, %d), want (%q, %d)",
+				tc.text, tc.limit, actual, actual_width, tc.expected, tc.expected_width)
+		}
+	}
+}
+
 func TestCellIterator(t *testing.T) {
 	f := func(text string, expected ...string) {
 		ci := NewCellIterator(text)
