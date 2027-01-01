@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -38,17 +39,11 @@ func (self *truncate_iterator) handle_csi(csi []byte) error {
 			for ; n > 0; n-- {
 				self.w.handle_rune(self.w.prev_ch)
 				if self.w.current_width > self.limit {
-					return &truncate_error{pos: self.pos, width: width_before_repeat}
+					return &truncate_error{pos: self.pos - len(csi) - 2, width: width_before_repeat}
 				}
 			}
 		}
 	}
-	self.pos += len(csi) + 2
-	return nil
-}
-
-func (self *truncate_iterator) handle_st_terminated_escape_code(body []byte) error {
-	self.pos += len(body) + 4
 	return nil
 }
 
@@ -67,11 +62,6 @@ func create_truncate_iterator() *truncate_iterator {
 	var ans truncate_iterator
 	ans.w.parser.HandleRune = ans.handle_rune
 	ans.w.parser.HandleCSI = ans.handle_csi
-	ans.w.parser.HandleOSC = ans.handle_st_terminated_escape_code
-	ans.w.parser.HandleAPC = ans.handle_st_terminated_escape_code
-	ans.w.parser.HandleDCS = ans.handle_st_terminated_escape_code
-	ans.w.parser.HandlePM = ans.handle_st_terminated_escape_code
-	ans.w.parser.HandleSOS = ans.handle_st_terminated_escape_code
 	return &ans
 }
 
@@ -80,22 +70,26 @@ func (self *truncate_iterator) handle_rune(ch rune) error {
 	self.w.handle_rune(ch)
 	if self.limit_exceeded_at != nil {
 		if self.w.current_width <= self.limit { // emoji variation selectors can cause width to decrease
-			return &truncate_error{pos: self.pos + len(string(ch)), width: self.w.current_width}
+			return &truncate_error{pos: self.pos, width: self.w.current_width}
 		}
 		return self.limit_exceeded_at
 	}
 	if self.w.current_width > self.limit {
-		self.limit_exceeded_at = &truncate_error{pos: self.pos, width: width}
+		self.limit_exceeded_at = &truncate_error{pos: self.pos - utf8.RuneLen(ch), width: width}
 	}
-	self.pos += len(string(ch))
 	return nil
 }
 
 func (self *truncate_iterator) parse(b []byte) (ans int, width int) {
-	err := self.w.parser.Parse(b)
-	var te *truncate_error
-	if err != nil && errors.As(err, &te) {
-		return te.pos, te.width
+	for i, ch := range b {
+		self.pos = i + 1
+		if err := self.w.parser.ParseByte(ch); err != nil {
+			var te *truncate_error
+			if errors.As(err, &te) {
+				return te.pos, te.width
+			}
+			break
+		}
 	}
 	if self.limit_exceeded_at != nil {
 		return self.limit_exceeded_at.pos, self.limit_exceeded_at.width

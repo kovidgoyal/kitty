@@ -11,6 +11,8 @@ func TestNumberOfScreenLines(t *testing.T) {
 	}{
 		{"", 4, 1}, {"abcd", 4, 1}, {"abcde", 4, 2}, {"abcdefghi", 4, 3},
 		{"\x1b[31mabcd\x1b[m", 4, 1}, {"\x1b[31mabcde\x1b[m", 4, 2},
+		{"\x1b]8;;https://example.com\x07abcde\x1b]8;;\x07", 4, 2},
+		{"\x1b]8;;\x07\x1b]8;;\x07\x1b]8;;\x07ab", 1, 2},
 		{"a日本", 4, 2}, // a wide character is not split across lines
 		{"abc", 0, 1},
 	} {
