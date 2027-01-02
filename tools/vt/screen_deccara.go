@@ -47,44 +47,23 @@ func (self *Screen) DECCARA(region Region, params []int32, is_group bool) {
 	}
 	// switch to zero based indexing
 	top, left, bottom, right = top-1, left-1, bottom-1, right-1
-	cells_of := func(y uint, x uint, num uint) []Cell {
-		return self.linebuf.Line(y).Cells[x : x+num]
-	}
 	columns := uint(self.columns)
-	if self.Modes.DECSACE || top != bottom {
-		for y := uint(top); y < min(uint(bottom)+1, self.lines); y++ {
-			x, num := uint(0), columns
-			if self.Modes.DECSACE {
-				// a rectangle
-				x = min(uint(left), columns-1)
-				num = 0
-				if uint(right) >= x {
-					num = min(uint(right)-x+1, columns-x)
-				}
-			} else if y == uint(top) {
-				x = min(uint(left), columns-1)
-				num = columns - x
-			} else if y == uint(bottom) {
-				num = min(uint(right)+1, columns)
-			}
-			if num == 0 {
-				continue
-			}
-			self.apply_sgr_to_cells(cells_of(y, x, num), params, is_group)
-			self.linebuf.MarkLineDirty(y)
-			self.IsDirty = true
+	first, last := min(uint(left), columns-1), min(uint(right), columns-1)
+	for y := uint(top); y < min(uint(bottom)+1, self.lines); y++ {
+		// In stream mode only the first and last lines are clipped to the specified columns
+		x, end := uint(0), columns
+		if self.Modes.DECSACE || y == uint(top) {
+			x = first
 		}
-	} else if uint(top) < self.lines {
-		x := min(uint(left), columns-1)
-		num := uint(0)
-		if uint(right) >= x {
-			num = min(columns-x, uint(right)-x+1)
+		if self.Modes.DECSACE || y == uint(bottom) {
+			end = last + 1
 		}
-		if num > 0 {
-			self.apply_sgr_to_cells(cells_of(uint(top), x, num), params, is_group)
-			self.linebuf.MarkLineDirty(uint(top))
-			self.IsDirty = true
+		if end <= x {
+			continue // before Line(), which marks all the cells of the line as used
 		}
+		self.apply_sgr_to_cells(self.linebuf.Line(y).Cells[x:end], params, is_group)
+		self.linebuf.MarkLineDirty(y)
+		self.IsDirty = true
 	}
 }
 
