@@ -48,3 +48,26 @@ func TestReplaceControlCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitize(t *testing.T) {
+	for text, expected := range map[string]string{
+		"plain – “text” …":                "plain – “text” …",
+		"a\u202egpj.exe":                  "a\ufffdgpj.exe",
+		"\u2066a\u2069\u2028b\u202a":      "\ufffda\ufffd\ufffdb\ufffd",
+		"\u05d0\u200f \u0645\u200c\u0627": "\u05d0\u200f \u0645\u200c\u0627",
+		"👩\u200d💻":                        "👩\u200d💻",
+		"a\x1b\u009b\xff":                 "a␛\ufffd\xff",
+	} {
+		for name, sanitize := range map[string]func(string) string{"name": SanitizeName, "text": SanitizeText} {
+			if actual := sanitize(text); actual != expected {
+				t.Fatalf("%s: %q sanitized to %q instead of %q", name, text, actual, expected)
+			}
+		}
+	}
+	if actual := SanitizeName("a\n\tb"); actual != "a␤␉b" {
+		t.Fatalf("got: %q", actual)
+	}
+	if actual := SanitizeText("a\n\tb"); actual != "a\n\tb" {
+		t.Fatalf("got: %q", actual)
+	}
+}

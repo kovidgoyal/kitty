@@ -213,6 +213,9 @@ Detailed list of changes
 
 - hints kitten: Find and draw matches in large amounts of text faster
 
+- Kittens: Replace bidirectional control characters when showing file names and
+  other untrusted text, so that they cannot be used to make names look like other names
+
 - Kittens: Draw the screen with fewer, larger writes to the terminal
 
 - :doc:`Remote file kitten </kittens/remote_file>`: Open the file in an editor on

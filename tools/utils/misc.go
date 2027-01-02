@@ -393,18 +393,45 @@ func ReplaceC1Controls(text string) string {
 	return buf.String()
 }
 
-// SanitizeText replaces control codes other than newlines and tabs in
-// untrusted text that may span multiple lines, such as error messages, making
-// it safe to write to a terminal.
-func SanitizeText(text string) string {
-	return ReplaceC1Controls(ReplaceControlCodes(text, "\t", "\n"))
+// The characters that reorder the text after them, and the line separators,
+// which also end lines in text that is not for a terminal
+var bidi_controls_replacer = sync.OnceValue(func() *strings.Replacer {
+	var pairs []string
+	for _, r := range [][2]rune{{0x2028, 0x202e}, {0x2066, 0x2069}} {
+		for ch := r[0]; ch <= r[1]; ch++ {
+			pairs = append(pairs, string(ch), string(utf8.RuneError))
+		}
+	}
+	return strings.NewReplacer(pairs...)
+})
+
+// ReplaceBidiControls replaces the bidirectional embeddings, overrides and
+// isolates, and the line and paragraph separators, with U+FFFD. They can make
+// text look like other text, for example a U+202E in the name of a file can
+// make its extension look like another one. Each is replaced by exactly one
+// rune. Marks, such as U+200F, and joiners, such as U+200D, are not replaced,
+// as names in some languages, and emoji, need them, and they reorder little.
+func ReplaceBidiControls(text string) string {
+	// they are all encoded as 0xe2 followed by 0x80 or 0x81
+	if !strings.Contains(text, "\xe2\x80") && !strings.Contains(text, "\xe2\x81") {
+		return text
+	}
+	return bidi_controls_replacer().Replace(text)
 }
 
-// SanitizeName replaces control codes, including newlines and tabs, in
-// untrusted text that must occupy a single line, such as file names. Every
-// control character is replaced by exactly one rune.
+// SanitizeText replaces control codes other than newlines and tabs, and
+// bidirectional controls, in untrusted text that may span multiple lines, such
+// as error messages, making it safe to write to a terminal.
+func SanitizeText(text string) string {
+	return ReplaceBidiControls(ReplaceC1Controls(ReplaceControlCodes(text, "\t", "\n")))
+}
+
+// SanitizeName replaces control codes, including newlines and tabs, and
+// bidirectional controls, in untrusted text that must occupy a single line,
+// such as file names. Every one of them is replaced by exactly one rune. The
+// result is only for display.
 func SanitizeName(text string) string {
-	return ReplaceC1Controls(ReplaceControlCodes(text, "␉", "␤"))
+	return ReplaceBidiControls(ReplaceC1Controls(ReplaceControlCodes(text, "␉", "␤")))
 }
 
 // Replace control codes by unicode codepoints that describe the codes
