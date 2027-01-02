@@ -23,6 +23,7 @@ func file_for_update(t *testing.T, contents []byte, perm os.FileMode) string {
 }
 
 const sleep_env_var = "KITTY_TEST_SLEEP"
+const file_size_limit_env_var = "KITTY_TEST_FILE_SIZE_LIMIT"
 
 // The test binary is used as a program that stays running, as system programs
 // such as sleep can be multi-call binaries that refuse to run when renamed
@@ -161,7 +162,22 @@ func TestUpdateFileContentsInPlaceFailures(t *testing.T) {
 		assert_file_contents(t, path, "original")
 	})
 	t.Run("restored", func(t *testing.T) {
-		// A file size limit makes the write fail part way through
+		// A file size limit makes the write fail part way through. The limit
+		// applies to the whole process, including to the log file go test has
+		// the test binary write, so use it only in a child process, which has
+		// no such log file.
+		if os.Getenv(file_size_limit_env_var) == "" {
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(exe, "-test.run", "^TestUpdateFileContentsInPlaceFailures$/^restored$")
+			cmd.Env = append(os.Environ(), file_size_limit_env_var+"=1")
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, output)
+			}
+			return
+		}
 		var orig unix.Rlimit
 		if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &orig); err != nil {
 			t.Fatal(err)
