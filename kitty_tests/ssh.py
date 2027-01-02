@@ -106,6 +106,31 @@ print(' '.join(map(str, buf)))"""),
         t('ssh main -p 7', port=7)
         self.assertTrue(runtime_dir())
 
+    def test_ssh_launch_with_cwd_quoting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.window import CwdRequest
+
+        self.set_options()
+        window = SimpleNamespace(
+            id=1,
+            screen=SimpleNamespace(last_reported_cwd='file://remote/tmp'),
+            child=SimpleNamespace(remote_domain=''),
+            ssh_kitten_cmdline=lambda: ['kitten', 'ssh', 'host'],
+        )
+        args = ['a b', r"""x\'"(echo pwned)\\""", '$HOME;*', '']
+        argv = ['printf', r'%s\0', *args]
+        with patch('kitty.window.get_boss', return_value=SimpleNamespace(window_id_map={1: window})):
+            CwdRequest(window).modify_argv_for_launch_with_cwd(argv)
+        self.ae(argv[1:5], ['ssh', '--kitten=cwd=/tmp', '-t', 'host'])
+        # ssh joins the arguments with spaces and the login shell runs the result
+        for shell, shell_args in {'sh': (), 'bash': (), 'zsh': ('-f',), 'fish': ('--no-config',)}.items():
+            if exe := shutil.which(shell):
+                with self.subTest(shell=shell):
+                    output = subprocess.check_output([exe, *shell_args, '-c', ' '.join(argv[5:])])
+                    self.ae(output.decode(), '\0'.join(args) + '\0')
+
     @property
     @lru_cache
     def all_possible_sh(self):

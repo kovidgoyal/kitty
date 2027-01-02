@@ -10,6 +10,7 @@ import (
 	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/themes"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -227,5 +228,24 @@ func TestSSHChangeColors(t *testing.T) {
 	// modes without any color scheme use the colors from kitty
 	if diff := cmp.Diff(map[string]any{"light": spec(b)}, variants(Config{Color_scheme_light: b})); diff != "" {
 		t.Fatalf("Incorrect color scheme variants:\n%s", diff)
+	}
+}
+
+// The remote command must reach the login shell unchanged
+func TestSSHRemoteCommand(t *testing.T) {
+	for _, arg := range []string{`a b`, `it's "x" $HOME \ !`, "a\nb\n", "\v;echo pwned;\v", "\f\r\b\v'\\é"} {
+		cd := &connection_data{
+			script_type: "sh", host_opts: &Config{Interpreter: "sh"},
+			remote_args: []string{"printf", "%s.", utils.QuoteStringForSH(arg)},
+		}
+		cd.bootstrap_script = "login_shell=sh\n" + prepare_exec_cmd(cd)
+		wrap_bootstrap_script(cd)
+		out, err := exec.Command("sh", "-c", strings.Join(cd.rcmd, " ")).CombinedOutput()
+		if err != nil {
+			t.Fatalf("Failed for %#v with error: %v and output: %s", arg, err, out)
+		}
+		if diff := cmp.Diff(arg+".", string(out)); diff != "" {
+			t.Fatalf("Incorrect output for %#v:\n%s", arg, diff)
+		}
 	}
 }

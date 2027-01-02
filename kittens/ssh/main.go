@@ -439,6 +439,16 @@ func prepare_exec_cmd(cd *connection_data) string {
 	if cd.script_type == "py" {
 		return base64.StdEncoding.EncodeToString(utils.UnsafeStringToBytes(strings.Join(cd.remote_args, " ")))
 	}
+	if cmd := strings.Join(cd.remote_args, " "); strings.ContainsAny(cmd, "\v\f\r\b") {
+		// wrap_bootstrap_script() uses these to encode quotes, backslashes,
+		// etc. so they would be decoded to those, changing the command.
+		// The period preserves trailing newlines, which $() strips.
+		encoded := strings.Builder{}
+		for _, b := range []byte(cmd) {
+			fmt.Fprintf(&encoded, `\0%03o`, b)
+		}
+		return "unset KITTY_SHELL_INTEGRATION; cmd=$(printf '%b.' '" + encoded.String() + "'); exec \"$login_shell\" -c \"${cmd%.}\""
+	}
 	args := make([]string, len(cd.remote_args))
 	for i, arg := range cd.remote_args {
 		args[i] = strings.ReplaceAll(arg, "'", "'\"'\"'")

@@ -283,7 +283,12 @@ Detailed list of changes
 - fish: Fix text on the screen being able to run commands in the shell when
   opened as a file name and line number with the hints kitten, and malicious
   file names being able to run commands when dropped, pasted or inserted at the
-  shell prompt or used in commands run from the pager kitten
+  shell prompt
+
+- ssh kitten: Fix the arguments of programs run on the remote computer via
+  :option:`launch --cwd`:code:`=current` and similar not being quoted, which
+  allowed text on the screen to run commands there, when opened in a new tab or
+  window with the hints kitten
 
 - remote_file kitten: Fix a crafted hyperlink being able to run commands on the
   remote computer, when the login shell there is fish, csh or tcsh and the file

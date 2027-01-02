@@ -228,7 +228,9 @@ class CwdRequest:
             ssh_kitten_cmdline = window.ssh_kitten_cmdline()
             if ssh_kitten_cmdline:
                 run_shell = is_same_executable(argv[0], resolved_shell(get_options())[0])
-                server_args = [] if run_shell else list(argv)
+                # ssh joins these with spaces and has the login shell on the
+                # remote computer, which could be fish, run the result
+                server_args = [] if run_shell else list(map(quote_for_shell, argv))
                 from kittens.ssh.utils import set_cwd_in_cmdline, set_env_in_cmdline, set_server_args_in_cmdline
 
                 kitten = 'kitten' if window.child.remote_domain else kitten_exe()

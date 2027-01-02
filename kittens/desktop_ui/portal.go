@@ -871,7 +871,7 @@ func (self *Portal) run_kitten_in_panel(handle dbus.ObjectPath, what, size strin
 				return nil
 			}
 			fa := slices.Clone(args)
-			fa = append(fa, "--start-as-hidden", "sh", "-c", "echo a > '"+fifo_path+"'; read")
+			fa = append(fa, "--start-as-hidden", "sh", "-c", "echo a > "+utils.QuoteStringForSH(fifo_path)+"; read")
 			cmd := exec.Command(utils.KittyExe(), fa...)
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
