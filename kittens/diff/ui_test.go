@@ -263,6 +263,32 @@ func TestImagesAreResizedAfterLoading(t *testing.T) {
 	}
 }
 
+func TestHighlightingWaitsForDiffWithManyAddedFiles(t *testing.T) {
+	use_defaults(t)
+	defer func(l *loop.Loop, light bool) {
+		lp, use_light_colors, dark_highlight_started = l, light, false
+	}(lp, use_light_colors)
+	use_light_colors, dark_highlight_started = false, false
+	lp, _ = loop.New()
+	h := Handler{lp: lp, async_results: make(chan AsyncResult, 2)}
+	h.init_auto_scroll()
+	left, right := t.TempDir(), t.TempDir()
+	for i := range 100 {
+		write_file(t, right, fmt.Sprintf("%d.py", i), fmt.Sprintf("a = %d\n", i))
+	}
+	c, err := create_collection(left, right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.handle_async_result(AsyncResult{rtype: COLLECTION, collection: c}); err != nil {
+		t.Fatal(err)
+	}
+	if dark_highlight_started {
+		t.Fatal("highlighting started before the diff was ready")
+	}
+	<-h.async_results
+}
+
 func TestHighlightingWaitsForDiffOfManyFiles(t *testing.T) {
 	use_defaults(t)
 	defer func(l *loop.Loop, light bool) {

@@ -226,7 +226,7 @@ func (self *Handler) initialize() {
 	self.draw_screen()
 }
 
-func (self *Handler) generate_diff() (num_files int) {
+func (self *Handler) generate_diff() {
 	if self.collection == nil { // will be called again when the collection is ready
 		return
 	}
@@ -249,7 +249,6 @@ func (self *Handler) generate_diff() (num_files int) {
 		self.async_results <- r
 		self.lp.WakeupMainThread()
 	}()
-	return len(jobs)
 }
 
 func (self *Handler) on_wakeup() error {
@@ -384,8 +383,9 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 	case COLLECTION:
 		self.collection = r.collection
 		// highlighting many files slows down showing the diff
-		const max_files_to_highlight_while_diffing = 32
-		if self.generate_diff() <= max_files_to_highlight_while_diffing {
+		const max_files_to_highlight_while_diffing = 64
+		self.generate_diff()
+		if self.collection.paths_to_highlight.Len() <= max_files_to_highlight_while_diffing {
 			self.highlight_all()
 		}
 		self.load_all_images()
