@@ -95,6 +95,10 @@ type app struct {
 	// Until then programs are not run, as they could read the token from
 	// the terminal, see shell.go.
 	terminal_replied bool
+	// Whether the terminal supports the graphics protocol, which is set
+	// before graphics_known is closed, once, when graphics_replied is set, see picture.go
+	graphics_supported, graphics_replied bool
+	graphics_known                       chan struct{}
 	// The timers of a save, the loop, except in tests
 	timers config.Timers
 	// What is being typed in the status line, if anything, and whether a
@@ -216,11 +220,11 @@ type document struct {
 	input_error atomic.Pointer[error]
 	// The text of the input before it was highlighted, if it was, to
 	// highlight it again when the colors of the terminal change, the error
-	// doing so, if any, and what makes highlighting it again wait for that
+	// doing so, or showing the input as a picture, if any, and what makes highlighting it again wait for that
 	// done before, see highlight.go
-	highlighted     atomic.Pointer[highlighted_input]
-	highlight_error atomic.Pointer[error]
-	highlight_lock  sync.Mutex
+	highlighted      atomic.Pointer[highlighted_input]
+	background_error atomic.Pointer[error]
+	highlight_lock   sync.Mutex
 	// The path of the file the input is read from, empty for STDIN, how it
 	// is read, and the offset in it where reading stopped, -1 if it did not,
 	// or it is not a regular file, see follow.go
@@ -251,7 +255,7 @@ func new_document(src *Source, name string, follow bool) *document {
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow, spinner: tui.NewSpinner("dots")}
+	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow, spinner: tui.NewSpinner("dots"), graphics_known: make(chan struct{})}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.hover.x, ans.hover.y = -1, -1
 	ans.init_auto_scroll()
@@ -308,6 +312,11 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
 	go func() {
+		if opts.pictures && self.read_picture_input(f, d) {
+			self.on_input_changed(d)
+			self.input_finished(d, f.Close())
+			return
+		}
 		err := read_input(f, d.src, opts, func() { self.on_input_changed(d) })
 		self.input_finished(d, err)
 		if err == nil && opts.highlight != nil {
@@ -496,6 +505,8 @@ func (self *app) scrollbars_lost() {
 // shows the screen it showed before the pager
 func (self *app) on_resume() error {
 	self.scrollbars_lost()
+	self.images.lost()
+	self.virtual_sent = 0
 	return self.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 }
 
@@ -575,8 +586,11 @@ func (self *app) draw_later(wait time.Duration) error {
 // before the view is changed by the user, as when the view follows the input,
 // changes to it scroll the view to the end, if it was there when drawn.
 func (self *app) apply_input_changes() error {
-	if e := self.highlight_error.Swap(nil); e != nil {
+	if e := self.background_error.Swap(nil); e != nil {
 		self.message = (*e).Error()
+	}
+	if self.view.layout_picture() {
+		self.input_changed.Store(true)
 	}
 	// the generation is checked as well, as the input can be restyled
 	// before it is told that it changed, see rehighlight()
@@ -941,6 +955,9 @@ func (self *app) redraw_all() {
 
 // Where in the input the view is, for the status line, as = in less does
 func (self *app) position_text() string {
+	if p := self.src.Picture(); p != nil {
+		return fmt.Sprintf("%s bytes %d", p, len(p.file))
+	}
 	info := self.frame.Info
 	if len(info) == 0 {
 		return fmt.Sprintf("%d lines", self.view.NumLines())
@@ -1090,6 +1107,10 @@ func (self *app) draw() (err error) {
 		if g := self.gutter_needed(); g != self.gutter {
 			// more lines than the numbers had room for
 			if err = self.layout_gutter(); err != nil {
+				return err
+			}
+			// a picture is laid out for the width
+			if err = self.apply_input_changes(); err != nil {
 				return err
 			}
 		}

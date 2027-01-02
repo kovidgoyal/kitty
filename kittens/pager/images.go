@@ -207,10 +207,12 @@ func (p *placement) shown(x, y, columns, height, cw, ch int) (ans shown_image, o
 type images_state struct {
 	// Whether the terminal supports zstd compression of image data
 	use_zstd bool
-	placed   map[int]shown_image
-	ids      map[int]uint32
-	next_id  uint32
-	sent     map[uint32]uint64
+	// How the data of images is sent to it
+	media   graphics.VerifiedMedia
+	placed  map[int]shown_image
+	ids     map[int]uint32
+	next_id uint32
+	sent    map[uint32]uint64
 }
 
 func (self *images_state) init() {
@@ -237,7 +239,7 @@ func (self *images_state) transmit(image uint64, id uint32, term terminal, src *
 	gc := graphics.GraphicsCommand{UseZstd: self.use_zstd}
 	gc.SetAction(graphics.GRT_action_transmit).SetQuiet(graphics.GRT_quiet_silent).SetImageId(id).SetFormat(
 		pixel_formats[format]).SetDataWidth(uint64(width)).SetDataHeight(uint64(height))
-	term.write(gc.AsAPC(data))
+	term.write(self.media.Transmit(gc, data))
 	self.sent[id] = image
 	// the image the terminal had with the id, if any, was replaced, with its placements
 	for k, s := range self.placed {
@@ -287,6 +289,13 @@ func (self *images_state) update(shown []shown_image, term terminal, src *Source
 func (self *images_state) reset(term terminal) {
 	self.update(nil, term, nil)
 	clear(self.ids)
+	clear(self.sent)
+}
+
+// The terminal deleted the images transmitted to it, as it does when the
+// pager is suspended, so they are transmitted again when they are shown
+func (self *images_state) lost() {
+	clear(self.placed)
 	clear(self.sent)
 }
 

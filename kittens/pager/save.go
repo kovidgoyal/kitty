@@ -134,6 +134,13 @@ func (self *app) image_read_timed_out(s *pending_save, id uint32) error {
 // data of images with, or with the data of the image a save is reading, or
 // with the error that stopped it reading it
 func (self *app) on_graphics_reply(gc *graphics.GraphicsCommand) error {
+	if !self.graphics_replied && gc.ImageId() == graphics_query_id {
+		self.graphics_supported = gc.ResponseMessage() == "OK"
+		return nil
+	}
+	if self.images.media.HandleResponse(gc) {
+		return nil
+	}
 	if self.zstd.HandleResponse(gc) {
 		// images sent before this were compressed with zlib
 		self.images.use_zstd = self.zstd.Supported()
@@ -208,6 +215,11 @@ func (self *app) write_saved(s *pending_save) (err error) {
 		}
 	}()
 	if _, err = f.WriteString(s.images.String()); err != nil {
+		return err
+	}
+	if p := self.src.Picture(); p != nil {
+		// the file it was read from
+		_, err = f.Write(p.file)
 		return err
 	}
 	generation, size, _ := self.src.State()

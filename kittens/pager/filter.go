@@ -220,7 +220,7 @@ func (self *app) refilter(base *document) {
 	}
 	if err != nil {
 		err = fmt.Errorf("Could not filter the text highlighted again: %w", err)
-		f.doc.highlight_error.Store(&err)
+		f.doc.background_error.Store(&err)
 	} else {
 		f.doc.src.Restyle(buf.Bytes())
 	}

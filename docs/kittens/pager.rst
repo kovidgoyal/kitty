@@ -38,6 +38,10 @@ Some of its features:
 * Show images, both those transmitted in the text and, as the
   :opt:`scrollback_pager` of kitty, those of the scrollback
 
+* Show image files, such as PNG, JPEG, GIF, WebP, JPEG XL, TIFF and BMP, as
+  :ref:`images <pager_image_files>`, in terminals that support the
+  :doc:`graphics protocol </graphics-protocol>`
+
 * Highlight the syntax of source code files, of :file:`kitty.conf` and the
   other config files of kitty, and of :ref:`session files <sessions>`, with
   :program:`pygments` style color schemes, for light and dark terminals
@@ -84,6 +88,30 @@ As in :program:`less`:
 
 The keys can be changed in :file:`pager.conf`, see :ref:`below
 <pager_configuration>`.
+
+
+.. _pager_image_files:
+
+Image files
+--------------
+
+.. versionadded:: 1.0.0
+
+A file that is an image is shown as the image, if the terminal supports
+the :doc:`graphics protocol </graphics-protocol>`, rather than as
+the garbage its data is as text::
+
+    kitten pager photo.jpg notes.txt screenshot.png
+
+The type of a file is detected from its data, not its name. Images larger than
+the window are scaled down to fit in it. Press :kbd:`-` then :kbd:`S`, which for
+text switches between wrapping and cutting lines, to see the image at its full
+size, scrolling it as text is scrolled, and again to go back. Use
+:option:`--chop-long-lines <kitty +kitten pager --chop-long-lines>` to start at
+full size. Saving, with :kbd:`s`, saves a copy of the image file. Only the first
+frame of animations is shown. Images in text formats, such as SVG, are shown as
+text, and so is data piped to the pager, though an image file can be its
+STDIN, as in :code:`kitten pager < photo.jpg`.
 
 
 .. _pager_continuous_scrolling:

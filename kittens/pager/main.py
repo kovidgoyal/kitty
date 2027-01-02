@@ -845,7 +845,8 @@ truncated.
 --quit-if-one-screen -F
 type=bool-set
 Write the text to the terminal as it is and quit, instead of showing it, if it
-fits in the window with its lines wrapped, as :code:`less -F` does. The input
+fits in the window with its lines wrapped, as :code:`less -F` does. Image files
+are always shown in the pager. The input
 is read until it ends, or has more than fits in the window, before anything is
 shown.
 
@@ -865,7 +866,8 @@ filter applied, if any.
 --chop-long-lines -S
 type=bool-set
 Start with lines that are wider than the window cut at its right edge, rather
-than wrapped, as :code:`less -S` does.
+than wrapped, as :code:`less -S` does. Image files are shown at their full
+size, rather than scaled down to fit in the window.
 
 
 --line-numbers -N
@@ -1010,6 +1012,6 @@ elif __name__ == '__doc__':
     cd['options'] = OPTIONS
     cd['help_text'] = help_text
     cd['short_desc'] = 'Display text in a pager with various features'
-    cd['args_completion'] = CompletionSpec.from_string('type:file mime:text/* group:"Text files"')
+    cd['args_completion'] = CompletionSpec.from_string('type:file mime:text/*,image/* group:"Text files and images"')
 elif __name__ == '__conf__':
     sys.options_definition = definition  # type: ignore

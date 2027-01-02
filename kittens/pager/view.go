@@ -76,6 +76,8 @@ type View struct {
 	text_style func(*vt.CellStyle)
 	// The size of a cell in pixels, zero if not known, in which case no images are shown
 	cell_width, cell_height int
+	// How the picture of the source is shown, nil if it has none, see picture.go
+	picture *picture_layout
 	// Counts the rows of the input, see rows.go, and is called by the
 	// goroutine counting them when it is done, nil for counting them
 	// when they are needed instead, as in tests
@@ -94,6 +96,9 @@ func (self *View) SetCellSize(width, height int) { self.cell_width, self.cell_he
 func (self *View) images_shown(w *window, top int) (ans []shown_image) {
 	if self.cell_width <= 0 || self.cell_height <= 0 {
 		return
+	}
+	if self.picture != nil {
+		return self.picture_shown()
 	}
 	// placements are sorted by row, so only those starting in the rows an image can reach the view from are looked at
 	ps := w.h.placements
@@ -494,6 +499,9 @@ func (self *View) longest_line_shown() (int, error) {
 	if self.wrap {
 		return 0, nil
 	}
+	if self.picture != nil {
+		return self.picture.cols, nil
+	}
 	w, top, err := self.parse_shown()
 	if err != nil {
 		return 0, err
@@ -657,6 +665,14 @@ func (self *View) Render() (ans Frame, err error) {
 	default:
 		last, _ := w.line_of_row(max(top, bottom-1))
 		ans.Status = fmt.Sprintf("%d%%", 100*(last+1)/max(1, num_lines, last+1))
+	}
+	if p := self.src.Picture(); p != nil {
+		if int(self.height) < num_lines {
+			ans.Status = p.String() + " " + ans.Status
+		} else {
+			// all of it is shown
+			ans.Status = p.String()
+		}
 	}
 	return ans, nil
 }

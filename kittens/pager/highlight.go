@@ -122,7 +122,7 @@ func (self *app) highlight_failed(d *document, spec highlight_spec, err error) {
 		return
 	}
 	err = fmt.Errorf("Could not highlight the syntax as %s: %w", spec.syntax, err)
-	d.highlight_error.Store(&err)
+	d.background_error.Store(&err)
 	self.on_input_changed(d)
 }
 
@@ -169,7 +169,7 @@ func (self *app) rehighlight(d *document) {
 	case err != nil && h.styled:
 		// it stays in the colors it was highlighted in, the error is shown
 		err = fmt.Errorf("Could not highlight %s again: %w", h.path, err)
-		d.highlight_error.Store(&err)
+		d.background_error.Store(&err)
 	case err != nil:
 		// it is not source code, or not of the language given
 		d.highlighted.Store(nil)

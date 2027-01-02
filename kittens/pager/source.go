@@ -234,9 +234,10 @@ type Source struct {
 	// Whether the terminal has the images that the input places without
 	// transmitting them, see SetTerminalImages()
 	terminal_images bool
+	// The picture shown instead of text, if any, see picture.go
+	picture *picture
 }
 
-// An empty source
 // Whether the images that the input places without transmitting them are
 // those of the terminal, as when kitty gives them to the pager showing the
 // scrollback, rather than images the input does not have, before the input is read
@@ -247,6 +248,7 @@ func (self *Source) SetTerminalImages(yes bool) {
 	self.scanner.terminal_images = yes
 }
 
+// An empty source
 func NewSource() *Source {
 	ans := &Source{checkpoint_interval: default_checkpoint_interval, checkpoint_lines: default_checkpoint_lines, terminal_images: true}
 	ans.reset()
@@ -574,6 +576,15 @@ func (self *Source) PlacedImage(generation uint64, n int) (ans vt.PlacedImage, o
 func (self *Source) ImagePixels(image uint64) (data []byte, format, width, height uint32, ok bool) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if self.picture != nil {
+		level := picture_key(0) - image
+		if level >= max_picture_levels {
+			return
+		}
+		p := self.picture.at_level(int(level))
+		// these never change
+		return p.data, p.format, uint32(p.width), uint32(p.height), true
+	}
 	data, format, width, height, ok = self.scanner.store.Pixels(image)
 	// a command can change the frame after the lock is released
 	return slices.Clone(data), format, width, height, ok
@@ -593,7 +604,7 @@ func (self *Source) ImageIdsUsed(ids ...uint32) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	for _, id := range ids {
-		if self.scanner.used_ids[id] {
+		if self.scanner.used_ids[id] || self.picture != nil && id >= first_picture_id && id < first_picture_id+max_picture_levels {
 			return true
 		}
 	}

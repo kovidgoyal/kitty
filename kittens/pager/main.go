@@ -83,7 +83,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
+	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man",
+		// not the text of a screen or a man page, see picture.go
+		pictures: opts.Role == "pager" && !opts.WrapMarkers && !opts.LiveInput}
 	// the colors change with those of the terminal, see colors.go
 	lp, err := loop.New(loop.ColorSchemeChangeNotifications)
 	if err != nil {
@@ -118,7 +120,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// shared by fits_in_window() and the reading of the rest of the input
 	in_opts.decoders = new_input_decoders(in_opts)
 	// live input does not end, so whether it fits is not known
-	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 {
+	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 && !(in_opts.pictures && is_picture_file(input_file)) {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps
@@ -160,6 +162,12 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		if err := app.zstd.WriteQueries(&queries, graphics.GraphicsCommand{}, zstd_query_id); err != nil {
 			return "", err
 		}
+		if err := write_graphics_query(&queries); err != nil {
+			return "", err
+		}
+		if err := app.images.media.WriteQueries(&queries, media_query_id); err != nil {
+			return "", err
+		}
 		lp.QueueWriteString(queries.String())
 		if opts.Role == "scrollback" {
 			// kitty then gives the pager the images of the scrollback, on the screen used, see images.go
@@ -178,6 +186,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	lp.OnCapabilitiesReceived = func(tc loop.TerminalCapabilities) error {
 		app.terminal_replied = true
+		app.on_graphics_known()
 		if err := app.on_capabilities(); err != nil {
 			return err
 		}
@@ -208,6 +217,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	lp.OnMouseEvent = app.on_mouse_event
 	lp.OnEscapeCode = app.on_escape_code
 	err = lp.Run()
+	app.images.media.Cleanup()
 	app.clear_search()
 	if err != nil {
 		return 1, err
@@ -232,6 +242,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 // the terminal wraps its lines, all of it if full is set, else from its start
 // to the end of the last line shown, see --dump-on-exit
 func (self *app) dump(full bool, w io.Writer) error {
+	if p := self.src.Picture(); p != nil {
+		return self.dump_picture(p, w)
+	}
 	var b bytes.Buffer
 	if full {
 		if _, err := self.src.WriteTo(&b); err != nil {

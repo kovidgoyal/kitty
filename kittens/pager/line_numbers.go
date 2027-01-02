@@ -33,9 +33,9 @@ func (self *app) set_line_numbers(show bool) error {
 }
 
 // The number of columns of the gutter for the numbers of the lines, 0 if
-// they are not shown
+// they are not shown, as for a picture, which has no lines
 func (self *app) gutter_needed() int {
-	if !self.line_numbers {
+	if !self.line_numbers || self.view.picture != nil {
 		return 0
 	}
 	n := self.view.NumLines()

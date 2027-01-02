@@ -68,6 +68,9 @@ type input_options struct {
 	// How to highlight the syntax of the input, once all of it is read,
 	// nil to not, see app.highlight_input(). Unused by read_input().
 	highlight *highlight_spec
+	// Whether to show a file that is an image as the image, see picture.go.
+	// Unused by read_input().
+	pictures bool
 	// Called with the offset in f where reading it stopped, if f is a regular
 	// file, so that it can be read again from there, nil for none, see follow.go
 	stopped func(offset int64)
