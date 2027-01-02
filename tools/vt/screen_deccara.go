@@ -67,7 +67,12 @@ func (self *Screen) DECCARA(region Region, params []int32, is_group bool) {
 			} else if y == uint(bottom) {
 				num = min(uint(right)+1, columns)
 			}
+			if num == 0 {
+				continue
+			}
 			self.apply_sgr_to_cells(cells_of(y, x, num), params, is_group)
+			self.linebuf.MarkLineDirty(y)
+			self.IsDirty = true
 		}
 	} else if uint(top) < self.lines {
 		x := min(uint(left), columns-1)
@@ -75,7 +80,11 @@ func (self *Screen) DECCARA(region Region, params []int32, is_group bool) {
 		if uint(right) >= x {
 			num = min(columns-x, uint(right)-x+1)
 		}
-		self.apply_sgr_to_cells(cells_of(uint(top), x, num), params, is_group)
+		if num > 0 {
+			self.apply_sgr_to_cells(cells_of(uint(top), x, num), params, is_group)
+			self.linebuf.MarkLineDirty(uint(top))
+			self.IsDirty = true
+		}
 	}
 }
 
