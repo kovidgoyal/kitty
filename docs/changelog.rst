@@ -146,7 +146,10 @@ Detailed list of changes
   tab, when it closes
 
 - **A new pager** for the scrollback, :doc:`replacing less </kittens/pager>`:
-  images, incremental search, hyperlinks, live output and re-wrapping on resize
+  images, incremental search, hyperlinks, live output and re-wrapping on resize.
+  It also shows :ref:`image files <pager_image_files>`, :ref:`archives
+  <pager_archives>`, :ref:`folders <pager_folders>` and :ref:`binary files
+  <pager_binary_files>`
 
 - **Right-to-left text**: Arabic, Hebrew and other :ref:`bidirectional text
   <bidi_support>`
@@ -177,8 +180,7 @@ Detailed list of changes
   faster, use no CPU when idle if static, and tune the ``bloom`` shader, for
   example to keep white text crisp
 
-- Faster, more accurate syntax highlighting in the diff, pager and choose-files
-  kittens
+- Faster, more accurate syntax highlighting in the diff and choose-files kittens
 
 - Images now stay with their text when the window or font is resized
   (:iss:`9285`)
@@ -194,25 +196,6 @@ Detailed list of changes
 
 - icat, diff and choose-files kittens: Fix animations with frames that replace
   pixels with transparent ones being drawn incorrectly
-
-- pager kitten: Show files that are images, such as PNG and JPEG, :ref:`as
-  images <pager_image_files>`, including animations, and other binary files as :ref:`hex dumps
-  <pager_binary_files>`, also when they are piped to it, see :opt:`kitten-pager.show_as`.
-  SVG and SVGZ images are shown using :program:`rsvg-convert`, if it is installed,
-  otherwise as text, highlighted as XML
-
-- pager kitten: Show :ref:`archives <pager_archives>`, such as zip, RAR and tar
-  files, as a list of the files in them, which can be opened in the pager, and
-  show other compressed files decompressed. Folders are shown as lists too
-
-- pager kitten: Fix file names being able to inject escape codes into the
-  terminal via the status line, and, when the shell is fish, run commands via the
-  :code:`%` in shell commands
-
-- pager kitten: Fix large sparse files and named pipes being able to hang it
-
-- pager kitten: Search text that has formatting, hyperlinks, tabs or characters
-  that are not ASCII faster
 
 - hints kitten: Find and draw matches in large amounts of text faster
 
