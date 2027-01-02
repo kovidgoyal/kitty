@@ -280,6 +280,11 @@ Detailed list of changes
 - hints kitten: Fix text on the screen being able to run commands in the editor
   when opened as a file name and line number with :sc:`goto_file_line`
 
+- fish: Fix text on the screen being able to run commands in the shell when
+  opened as a file name and line number with the hints kitten, and malicious
+  file names being able to run commands when dropped, pasted or inserted at the
+  shell prompt or used in commands run from the pager kitten
+
 - remote_file kitten: Fix a crafted hyperlink being able to run commands on the
   remote computer, when the login shell there is fish, csh or tcsh and the file
   is edited, opened or saved

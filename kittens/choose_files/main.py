@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2025, Kovid Goyal <kovid at kovidgoyal.net>
 
-import shlex
 import sys
 from typing import Any
 
@@ -9,6 +8,7 @@ from kitty.conf.types import Definition
 from kitty.constants import appname
 from kitty.simple_cli_definitions import CONFIG_HELP, CompletionSpec
 from kitty.typing_compat import BossType
+from kitty.utils import quote_for_shell
 
 from ..tui.handler import result_handler
 
@@ -271,7 +271,7 @@ def format_selection_for_paste(paths: list[str], cwd: str | None, at_prompt: boo
         if cwd:
             path = relative_path_if_possible(path, cwd)
         if at_prompt:
-            path = shlex.quote(path)
+            path = quote_for_shell(path)
         items.append(path)
     return (' ' if at_prompt else '\n').join(items)
 

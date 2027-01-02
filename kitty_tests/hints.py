@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
+import os
+import shutil
+import subprocess
+import tempfile
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -72,6 +76,33 @@ class TestHints(BaseTest):
                     }
                     handle_result([], data, 1, boss)
                     boss.new_tab_with_cwd.assert_called_once_with(*cmd)
+
+    def test_linenum_path_is_quoted_for_shell(self):
+        self.set_options({'editor': 'vim'})
+        path = """lib/x\\'"(id>pwned)\\"""
+        boss: Any = Mock()
+        window = Mock()
+        boss.window_id_map = {1: window}
+        data = {
+            'customize_processing': '',
+            'type': 'linenum',
+            'linenum_action': 'self',
+            'programs': None,
+            'match': [f'{path}:7'],
+            'groupdicts': [{'path': path, 'line': '7'}],
+            'extra_cli_args': ['printf', r'%s\0', '{path}', '+{line}'],
+        }
+        handle_result([], data, 1, boss)
+        window.paste_bytes.assert_called_once()
+        pasted = window.paste_bytes.call_args.args[0]
+        self.assertTrue(pasted.endswith('\r'))
+        with tempfile.TemporaryDirectory() as tdir:
+            for shell, args in {'sh': (), 'bash': (), 'zsh': ('-f',), 'fish': ('--no-config',)}.items():
+                if exe := shutil.which(shell):
+                    with self.subTest(shell=shell):
+                        output = subprocess.check_output([exe, *args, '-c', pasted[:-1]], cwd=tdir)
+                        self.ae(output.decode(), f'./{path}\0+7\0')
+                        self.ae(os.listdir(tdir), [])
 
     def test_remote_files_are_not_opened_locally(self):
         boss: Any = Mock()

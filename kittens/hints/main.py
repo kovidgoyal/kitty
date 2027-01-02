@@ -12,7 +12,7 @@ from kitty.clipboard import set_clipboard_string, set_primary_selection
 from kitty.constants import website_url
 from kitty.fast_data_types import get_options
 from kitty.typing_compat import BossType, WindowType
-from kitty.utils import UnsafeURL, get_editor, resolve_custom_file, url_as_program_arg
+from kitty.utils import UnsafeURL, get_editor, quote_for_shell, resolve_custom_file, url_as_program_arg
 
 from ..tui.handler import result_handler
 
@@ -340,9 +340,7 @@ def linenum_handle_result(args: list[str], data: dict[str, Any], target_window_i
                     elif program.startswith('@'):
                         boss.set_clipboard_buffer(program[1:], text)
             else:
-                import shlex
-
-                text = shlex.join(cmd)
+                text = ' '.join(map(quote_for_shell, cmd))
                 w.paste_bytes(f'{text}\r')
     elif action == 'background':
         boss.run_background_process(cmd, cwd=data['cwd'], allow_remote_control=False)

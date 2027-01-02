@@ -134,6 +134,7 @@ from .utils import (
     open_url,
     parse_uri_list,
     path_from_osc7_url,
+    quote_for_shell,
     resolve_custom_file,
     resolved_shell,
     sanitize_control_codes,
@@ -3219,19 +3220,15 @@ class Window:
                 return
         if 'quote-urls-at-prompt' in opts.paste_actions and self.at_prompt:
             if is_uri_list:
-                import shlex
-
                 urls = text.splitlines(keepends=False)
-                text = ' '.join(map(shlex.quote, urls))
+                text = ' '.join(map(quote_for_shell, urls))
             else:
                 prefixes = '|'.join(map(re.escape, opts.url_prefixes))
                 m = re.match(f'({prefixes}):(.+)', text)
                 if m is not None:
                     scheme, rest = m.group(1), m.group(2)
                     if rest.startswith('//') or scheme in ('mailto', 'irc'):
-                        import shlex
-
-                        text = shlex.quote(text)
+                        text = quote_for_shell(text)
         if 'replace-dangerous-control-codes' in opts.paste_actions:
             text = replace_c0_codes_except_nl_space_tab(text)
         if 'replace-newline' in opts.paste_actions and 'confirm' not in opts.paste_actions:

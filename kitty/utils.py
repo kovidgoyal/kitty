@@ -1404,6 +1404,20 @@ def key_val_matcher(items: Iterable[tuple[str, str]], key_pat: 're.Pattern[str]'
     return False
 
 
+def quote_for_shell(text: str) -> str:
+    """
+    Quote text so that it is a single word for POSIX shells and also for fish,
+    in which, unlike in them, a backslash escapes in single quotes, so the
+    result of shlex.quote() is not safe in it. Use this for all text given to
+    the shell of the user. Keep in sync with QuoteForShell() in shlex.go
+    """
+    import shlex
+
+    if '\\' in text:
+        return "'" + text.translate({ord("'"): """'"'"'""", ord('\\'): r"""'"\\"'"""}) + "'"
+    return shlex.quote(text)
+
+
 def shlex_split(text: str, allow_ansi_quoted_strings: bool = False) -> Iterator[str]:
     yield from Shlex(text, allow_ansi_quoted_strings)
 

@@ -49,6 +49,23 @@ class TestClipboard(BaseTest):
                 Window.paste_with_actions(w, url)
                 self.ae(s.callbacks.wtcbuf, (f"'{url}'" if quoted else url).encode())
 
+    def test_paste_quoting_at_prompt(self):
+        from types import SimpleNamespace
+
+        from kitty.window import Window
+
+        s = self.create_screen(options={'paste_actions': frozenset({'quote-urls-at-prompt'})})
+        w = SimpleNamespace(destroyed=False, at_prompt=True, screen=s, paste_text=s.paste)
+        # in fish a backslash escapes in single quotes
+        for text, is_uri_list, expected in (
+            ("/a b\n/x\\'(id)", True, """'/a b' '/x'"\\\\"''"'"'(id)'"""),
+            ("https://x/\\'(id)", False, """'https://x/'"\\\\"''"'"'(id)'"""),
+        ):
+            with self.subTest(text=text):
+                s.callbacks.clear()
+                Window.paste_with_actions(w, text, is_uri_list=is_uri_list)
+                self.ae(s.callbacks.wtcbuf.decode(), expected)
+
     def test_clipboard_write_request(self):
         def t(data, expected):
             wr = WriteRequest(max_size=64)
