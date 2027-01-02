@@ -115,8 +115,9 @@ func resolved_style(srd StyleResolveData) (style *Style, err error) {
 	return nil, fmt.Errorf("no builtin syntax highlighting style found")
 }
 
-// The languages of the extensions of files that the grammars do not have
-var extension_languages = map[string]string{".svg": "xml"}
+// The languages of the extensions of files that the grammars do not have.
+// The text of SVGZ files is highlighted after it is decompressed.
+var extension_languages = map[string]string{".svg": "xml", ".svgz": "xml"}
 
 // The language of the file name, nil if there is none
 func detect_language(name string) *grammars.LangEntry {

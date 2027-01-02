@@ -82,7 +82,7 @@ func TestLanguageDetection(t *testing.T) {
 	for path, expected := range map[string]string{
 		"a.py": "python", "dir/b.GO": "go", "Makefile": "make", "x.pyj": "python", "x.xyz": "go",
 		".gitignore": "gitignore", "notes.txt": "", "CMakeLists.txt": "cmake", "README": "",
-		"a.svg": "xml", "b.SVG": "xml",
+		"a.svg": "xml", "b.SVG": "xml", "c.svgz": "xml",
 		"foo.service": "desktop", "x/foo.Timer": "desktop", "a.network": "desktop",
 		"/etc/systemd/system/foo.service.d/override.conf": "desktop", "foo.socket.d/x.conf": "desktop",
 		"/etc/systemd/journald.conf": "desktop", "/etc/systemd/journald.conf.d/x.conf": "desktop",

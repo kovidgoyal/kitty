@@ -79,12 +79,17 @@ func image_format_of(data []byte) (format string, is_text, is_partial bool) {
 		magic := string(m[1]) + string(m[2])
 		return netpbm_formats[magic], strings.Contains("P1 P2 P3", magic), false
 	}
-	root, is_partial_svg := svg_root(data[:min(len(data), sniff_size)])
+	root, is_partial_svg := svg_root(svg_head(data))
 	if root != nil {
 		return svg_format, true, false
 	}
 	// waiting for more binary data has no timeout, see kind_of_stream()
-	is_partial_svg = is_partial_svg && !is_binary(data)
+	if is_gzip(data) {
+		// enough of it is needed to decompress the start of its text
+		is_partial_svg = is_partial_svg || len(svg_head(data)) == 0
+	} else {
+		is_partial_svg = is_partial_svg && !is_binary(data)
+	}
 	return "", false, is_partial || is_partial_svg || partial_netpbm_header.Match(data)
 }
 
@@ -158,17 +163,25 @@ func (self *read_ahead) kind_of_stream(f *os.File, handling file_handling) (kind
 	return kind_text, kind_text
 }
 
-// Read all of the stream, which is a picture. What was read is kept if it cannot be shown.
-func (self *read_ahead) read_picture(f *os.File, handling file_handling) (*picture, error) {
+// Read all of the stream, which is a picture. What was read is kept if that fails.
+func (self *read_ahead) read_all(f *os.File) error {
 	buf := make([]byte, read_size)
 	for more := !self.complete; more; {
 		var err error
 		if more, err = self.take(f, buf); err != nil {
-			return nil, err
+			return err
 		}
 		if len(self.data) > max_stream_picture_size {
-			return nil, fmt.Errorf("it is larger than %d MiB", max_stream_picture_size>>20)
+			return fmt.Errorf("it is larger than %d MiB", max_stream_picture_size>>20)
 		}
+	}
+	return nil
+}
+
+// Read all of the stream, which is a picture. What was read is kept if it cannot be shown.
+func (self *read_ahead) read_picture(f *os.File, handling file_handling) (*picture, error) {
+	if err := self.read_all(f); err != nil {
+		return nil, err
 	}
 	ans, err := load_picture(self.data, handling)
 	if err == nil {
@@ -186,9 +199,11 @@ func (self *input_options) detect_kind(f *os.File) {
 		self.kind, self.fallback_kind = kind_text, kind_text
 	case unread_part(f) != nil:
 		self.kind, self.fallback_kind = kind_of_file(f, self.handling)
+		self.decompress_svgz(f)
 	default:
 		self.ahead = &read_ahead{}
 		self.kind, self.fallback_kind = self.ahead.kind_of_stream(f, self.handling)
+		self.decompress_svgz(f)
 	}
 }
 

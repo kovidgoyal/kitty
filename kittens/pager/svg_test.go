@@ -3,6 +3,8 @@
 package pager
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"os"
 	"strings"
@@ -12,6 +14,19 @@ import (
 var _ = fmt.Print
 
 const svg_start = `<svg xmlns="http://www.w3.org/2000/svg" `
+
+func gzipped(t *testing.T, text string) string {
+	t.Helper()
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	if _, err := w.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
 
 func TestSVGDetection(t *testing.T) {
 	doctype := `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/svg11.dtd"`
@@ -47,6 +62,15 @@ func TestSVGDetection(t *testing.T) {
 	// waiting for more of it would have no timeout
 	if _, _, partial := image_format_of([]byte("<!-- \x00\xff")); partial {
 		t.Fatal("binary data waited for")
+	}
+	z := gzipped(t, svg_start+`width="1" height="1"/>`)
+	for n, expected := range map[int]string{3: "", 10: "", len(z): svg_format} {
+		if format, _, partial := image_format_of([]byte(z[:n])); format != expected || partial != (expected == "") {
+			t.Fatalf("%d bytes of SVGZ detected as: %#v %v", n, format, partial)
+		}
+	}
+	if format, _, partial := image_format_of([]byte(gzipped(t, "some text"))); format != "" || partial {
+		t.Fatalf("compressed text detected as: %#v %v", format, partial)
 	}
 	for attrs, expected := range map[string]int{
 		`viewBox="0 0 24 24"`:                            default_svg_size,
@@ -110,6 +134,7 @@ func TestSVGInput(t *testing.T) {
 	}{
 		{svg_start + `width="30" height="20"><rect width="30" height="20"/></svg>`, "SVG 30x20"},
 		{svg_start + `viewBox="0 0 4 2"/>`, "SVG 1024x512"},
+		{gzipped(t, svg_start+`width="30" height="20"/>`), "SVG 30x20"},
 		{svg_start + `width="30" height="20"><rect`, ""},
 	} {
 		for _, is_stream := range []bool{false, true} {
@@ -141,6 +166,53 @@ func TestSVGInput(t *testing.T) {
 			}
 			if p.String() != c.expected || string(p.file) != c.data {
 				t.Fatalf("rendered as %s not %s", p, c.expected)
+			}
+		}
+	}
+}
+
+// SVGZ images that are not rendered are shown as their decompressed text
+func TestSVGZAsText(t *testing.T) {
+	text := svg_start + `width="1" height="1"/>` + strings.Repeat("<!-- a -->\n", read_size/5)
+	z := gzipped(t, text)
+	for _, c := range []struct {
+		name, show_as, rsvg_convert, data, expected string
+		graphics, is_hex                            bool
+	}{
+		{"no rsvg-convert", "", "", z, text, true, false},
+		{"as text", "svg:text", "x", z, text, true, false},
+		{"no graphics", "", "x", z, text, false, false},
+		{"fails to render", "", "/nonexistent/rsvg-convert", z, text, true, false},
+		{"as hex", "svg:hex", "x", z, "", true, true},
+		{"corrupt", "", "", z[:len(z)-6], "", true, true},
+		{"corrupt with rsvg-convert", "", "x", z[:len(z)-6], "", true, true},
+		{"other gzip", "", "x", gzipped(t, "text"), "", true, true},
+	} {
+		for _, is_stream := range []bool{false, true} {
+			h, err := parse_show_as(c.show_as)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.rsvg_convert = c.rsvg_convert
+			a := selection_app(t, "", 80, 5)
+			a.input_done.Store(false)
+			a.graphics_supported = c.graphics
+			a.on_graphics_known()
+			f := open_data(t, []byte(c.data))
+			if is_stream {
+				r, w := test_pipe(t)
+				write_to_pipe(t, w, c.data)
+				w.Close()
+				f = r
+			}
+			d := a.document
+			a.start_reading(f, input_options{handling: h})
+			wait_until(t, a, c.name+" is read", d.input_done.Load)
+			if e := d.input_error.Load(); e != nil {
+				t.Fatal(*e)
+			}
+			if d.src.Picture() != nil || d.hex_dumped.Load() != c.is_hex || (!c.is_hex && source_data(d.src) != c.expected) {
+				t.Fatalf("%s: stream: %v: wrongly shown, as hex: %v", c.name, is_stream, d.hex_dumped.Load())
 			}
 		}
 	}

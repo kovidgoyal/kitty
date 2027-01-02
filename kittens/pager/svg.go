@@ -4,9 +4,12 @@ package pager
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -22,6 +25,9 @@ var _ = fmt.Print
 // rsvg-convert, if it is installed. Otherwise they are shown as the text they
 // are. The image is given to it on its STDIN, so that it does not know of a
 // folder to load other files the image refers to from, and never does.
+//
+// SVGZ images, which are SVG images compressed with gzip, are shown in the same
+// way, the text they are shown as when not rendered is the decompressed one.
 
 // The name of the format in the show_as option
 const svg_format = "svg"
@@ -36,6 +42,82 @@ const (
 	// The same, for images that are larger than it, as rendering at huge sizes uses a lot of memory
 	max_svg_size = 8192
 )
+
+// The most text an SVGZ image can have, as a small file can have a huge amount of it
+const max_svgz_text_size = 64 << 20
+
+// Whether the data, the start of a file, is compressed with gzip
+func is_gzip(data []byte) bool { return bytes.HasPrefix(data, []byte("\x1f\x8b\x08")) }
+
+// The start of the text of data, the start of a file, decompressed if it is
+// compressed. What there is of it if the data is cut.
+func svg_head(data []byte) []byte {
+	if !is_gzip(data) {
+		return data[:min(len(data), sniff_size)]
+	}
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		// the header is cut or invalid, so there is no text
+		return nil
+	}
+	head := make([]byte, sniff_size)
+	// it fails when the data is cut, after giving the text before that
+	n, _ := io.ReadFull(r, head)
+	return head[:n]
+}
+
+// The text of the SVG image in data, decompressed if it is compressed
+func svg_text(data []byte) ([]byte, error) {
+	if !is_gzip(data) {
+		return data, nil
+	}
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("could not decompress it: %w", err)
+	}
+	ans, err := io.ReadAll(io.LimitReader(r, max_svgz_text_size+1))
+	if err != nil {
+		return nil, fmt.Errorf("could not decompress it: %w", err)
+	}
+	if len(ans) > max_svgz_text_size {
+		return nil, fmt.Errorf("it is larger than %d MiB when decompressed", max_svgz_text_size>>20)
+	}
+	return ans, nil
+}
+
+// If the input, f, is an SVGZ image that is to be shown as text, have its
+// decompressed text read instead of its data. If it cannot be decompressed,
+// the input is shown as other binary files are.
+func (self *input_options) decompress_svgz(f *os.File) {
+	if self.kind != kind_text {
+		return
+	}
+	var head []byte
+	if self.ahead != nil {
+		head = self.ahead.data
+	} else if r := unread_part(f); r != nil {
+		head = make([]byte, sniff_size)
+		// an error is reported when it is read below, or by read_input()
+		n, _ := r.ReadAt(head, 0)
+		head = head[:n]
+	}
+	if !is_gzip(head) || !is_svg(head) {
+		return
+	}
+	if self.ahead == nil {
+		self.ahead = &read_ahead{}
+	}
+	err := self.ahead.read_all(f)
+	if err == nil {
+		var text []byte
+		if text, err = svg_text(self.ahead.data); err == nil {
+			self.ahead.data = text
+		}
+	}
+	if err != nil {
+		self.kind, self.fallback_kind = self.handling.binary, self.handling.binary
+	}
+}
 
 // The path to rsvg-convert, empty if it is not installed
 func find_rsvg_convert() string {
@@ -97,9 +179,9 @@ func index_after(data []byte, delimiter string) int {
 	return -1
 }
 
-// Whether the data, the start of a file, is that of an SVG image
+// Whether the data, the start of a file, is that of an SVG or SVGZ image
 func is_svg(data []byte) bool {
-	root, _ := svg_root(data[:min(len(data), sniff_size)])
+	root, _ := svg_root(svg_head(data))
 	return root != nil
 }
 
@@ -109,7 +191,7 @@ var svg_length = regexp.MustCompile(`\s(width|height)\s*=\s*["']\s*\+?([0-9.]+(?
 var svg_units = map[string]float64{
 	"": 1, "px": 1, "in": 96, "cm": 96 / 2.54, "mm": 96 / 25.4, "pt": 96. / 72, "pc": 16, "em": 16, "ex": 8}
 
-// The size of the square to render the SVG image to fit in, zero to render it at its own size
+// The size of the square to render the SVG image, which is not compressed, to fit in, zero to render it at its own size
 func svg_fit_size(data []byte) int {
 	root, _ := svg_root(data[:min(len(data), sniff_size)])
 	largest := 0.
@@ -128,20 +210,24 @@ func svg_fit_size(data []byte) int {
 	return 0
 }
 
-// Render the SVG image in data with the rsvg-convert program
+// Render the SVG or SVGZ image in data with the rsvg-convert program
 func render_svg(data []byte, rsvg_convert string) (*picture, error) {
 	if rsvg_convert == "" {
 		return nil, fmt.Errorf("rsvg-convert is needed to render SVG images")
 	}
+	text, err := svg_text(data)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"--format", "png"}
-	if size := strconv.Itoa(svg_fit_size(data)); size != "0" {
+	if size := strconv.Itoa(svg_fit_size(text)); size != "0" {
 		args = append(args, "--width", size, "--height", size, "--keep-aspect-ratio")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), svg_render_timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, rsvg_convert, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(data), &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(text), &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("rsvg-convert took too long to render it")

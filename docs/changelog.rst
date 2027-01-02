@@ -198,7 +198,7 @@ Detailed list of changes
 - pager kitten: Show files that are images, such as PNG and JPEG, :ref:`as
   images <pager_image_files>`, including animations, and other binary files as :ref:`hex dumps
   <pager_binary_files>`, also when they are piped to it, see :opt:`kitten-pager.show_as`.
-  SVG images are shown using :program:`rsvg-convert`, if it is installed,
+  SVG and SVGZ images are shown using :program:`rsvg-convert`, if it is installed,
   otherwise as text, highlighted as XML
 
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters

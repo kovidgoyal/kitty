@@ -120,6 +120,7 @@ SVG images are shown as images if the :program:`rsvg-convert` program, from
 `librsvg <https://gitlab.gnome.org/GNOME/librsvg>`__, is installed, otherwise, or
 with :option:`--syntax=xml <kitty +kitten pager --syntax>`, as text, with its
 syntax highlighted. Other files that an SVG image refers to are not loaded.
+Compressed, SVGZ, images are shown in the same way, decompressed.
 
 Use :opt:`kitten-pager.show_as` to
 show some, or all, image formats as hex dumps or text instead.

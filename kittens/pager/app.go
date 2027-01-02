@@ -328,6 +328,7 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 				return
 			}
 			opts.kind = opts.kind_without_picture()
+			opts.decompress_svgz(f)
 			opts.decoders = new_input_decoders(opts)
 		}
 		d.hex_dumped.Store(opts.kind == kind_hex)

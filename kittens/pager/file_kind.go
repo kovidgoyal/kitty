@@ -170,11 +170,11 @@ func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind)
 	if _, format, err := image.DecodeConfig(r); err == nil {
 		return handling.kind_of_image(format, !binary), utils.IfElse(binary, handling.binary, kind_text)
 	}
+	if (is_gzip(head) || !is_binary_file_data(head)) && is_svg(head) {
+		return handling.kind_of_image(svg_format, true), kind_text
+	}
 	if is_binary_file_data(head) {
 		return handling.binary, handling.binary
-	}
-	if is_svg(head) {
-		return handling.kind_of_image(svg_format, true), kind_text
 	}
 	return kind_text, kind_text
 }
