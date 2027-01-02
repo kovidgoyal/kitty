@@ -567,7 +567,7 @@ func (self *Loop) AllowLineWrapping(allow bool) {
 }
 
 func EscapeCodeToSetWindowTitle(title string) string {
-	title = wcswidth.StripEscapeCodes(title)
+	title = utils.SanitizeName(wcswidth.StripEscapeCodes(title))
 	return "\033]2;" + title + "\033\\"
 }
 

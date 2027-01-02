@@ -205,6 +205,9 @@ Detailed list of changes
   files, as a list of the files in them, which can be opened in the pager, and
   show other compressed files decompressed. Folders are shown as lists too
 
+- pager kitten: Fix file names being able to inject escape codes into the
+  terminal via the status line
+
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster
 

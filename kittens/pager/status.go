@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
@@ -126,7 +127,8 @@ func render_status_runs(runs []status_run, width int) string {
 		if width <= 0 {
 			break
 		}
-		text := r.text
+		// it can have file names, and other text that is not trusted
+		text := utils.SanitizeName(r.text)
 		w := wcswidth.Stringwidth(text)
 		if w > width {
 			text = wcswidth.TruncateToVisualLength(text, width)
@@ -232,6 +234,7 @@ func (self status_style) right(s status_segment, background style.RGBA) []status
 // half of it, so that a long name, such as the title of a window, leaves room
 // for the position and the rest of the status
 func status_name(name string, columns int) string {
+	name = utils.SanitizeName(name)
 	limit := max(columns/2, 2)
 	if wcswidth.Stringwidth(name) <= limit {
 		return name
@@ -285,6 +288,7 @@ func (self *app) status_line(pos string) string {
 
 	var middle []status_run
 	add := func(text string, fg status_color, bold bool) {
+		text = utils.SanitizeName(text)
 		if text != "" {
 			middle = append(middle, status_run{text: " " + text + " ", fg: fg, bold: bold})
 		}

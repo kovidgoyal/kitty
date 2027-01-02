@@ -169,3 +169,14 @@ func TestStatusColors(t *testing.T) {
 		t.Fatalf("the name without the background of the active tab: %+v", c.status_name)
 	}
 }
+
+// The names of files, and errors with them, are not trusted
+func TestStatusLineIsSanitized(t *testing.T) {
+	const evil = "a\x1b]2;x\x07\x1b[2Jb\nc\u009b31m"
+	a := selection_app(t, "x\n", 200, 5)
+	a.name, a.message = evil, evil
+	got := a.status_line("")
+	if strings.Contains(got, "\x1b]") || strings.Contains(got, "\x1b[2J") || strings.ContainsAny(got, "\x07\n\u009b") || strings.Count(got, "a␛]2;x␇␛[2Jb␤c�31m") != 2 {
+		t.Fatalf("the status line is: %q", got)
+	}
+}
