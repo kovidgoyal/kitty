@@ -31,7 +31,7 @@ var step_keys = []string{
 	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
 	"written_params", "current_colors", "callbacks", "clear_callbacks", "multiline_chars", "graphics", "payload", "file", "file_name", "file_removed", "file_metadata", "shm", "token", "response_code",
 	"images", "numbered_images", "layer_count", "layers", "layers_scrolled_by", "drawn_layers", "smooth_scroll_regions",
-	"smooth_scroll_region_count", "smooth_scroll_overflow", "bidi_records", "bound_glyphs", "glyph_usage",
+	"smooth_scroll_region_count", "smooth_scroll_overflow", "bidi_records", "dirty_lines", "bound_glyphs", "glyph_usage",
 	"written_template",
 }
 

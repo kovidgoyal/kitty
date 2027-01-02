@@ -460,6 +460,7 @@ class SharedTestStep(TypedDict, total=False):
     callbacks: dict[str, object]
     clear_callbacks: bool
     bidi_records: dict[str, list[object]]
+    dirty_lines: list[int]
     bound_glyphs: list[tuple[int, int, str | None]]
     glyph_usage: dict[str, int]
     multiline_chars: Literal['in_bounds', 'not_torn']
@@ -1252,6 +1253,8 @@ class BaseTest(TestCase):
                     self.ae(tuple(rows), s.smooth_scroll_overflow(int(ident), side == 'before'), f'{msg} smooth_scroll_overflow: {ident} {side}')
             for y, record in step.get('bidi_records', {}).items():
                 self.ae(tuple(record), s.test_bidi_line_record(int(y)), f'{msg} bidi_records: {y}')
+            if 'dirty_lines' in step:
+                self.ae(step['dirty_lines'], list(s.linebuf.dirty_lines()), f'{msg} dirty_lines')
             for x, y, payload in step.get('bound_glyphs', ()):
                 self.ae(payload, s.registered_glyph_at(x, y), f'{msg} bound_glyphs: {x}, {y}')
             if 'glyph_usage' in step:

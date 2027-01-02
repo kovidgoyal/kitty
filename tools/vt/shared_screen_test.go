@@ -401,6 +401,7 @@ type screen_test_step struct {
 	// The options of AsText(), as the names of the arguments of as_text() in kitty/window.py separated by commas
 	As_text         map[string]string `json:"as_text"`
 	Continued       map[uint]bool     `json:"continued"`
+	Dirty_lines     *[]uint           `json:"dirty_lines"`
 	Hyperlink_ids   map[int][]uint16  `json:"hyperlink_ids"`
 	Selections      map[uint][]uint8  `json:"selections"`
 	Widths          map[int][]uint    `json:"widths"`
@@ -425,6 +426,7 @@ type screen_test_step struct {
 	Glyph_usage  map[string]int       `json:"glyph_usage"`
 	State        *struct {
 		Historybuf_count *uint `json:"historybuf.count"`
+		Is_dirty         *bool `json:"is_dirty"`
 		Cursor_visible   *bool `json:"cursor_visible"`
 		Cursor_key_mode  *bool `json:"cursor_key_mode"`
 		Margin_top       *uint `json:"margin_top"`
@@ -1305,6 +1307,9 @@ func (st *screen_test_state) check(step screen_test_step) {
 		check("scrolled_by", want.Scrolled_by, s.scrolled_by)
 		check("grman.image_count", want.Grman_image_count, uint(s.grman.image_count()))
 		check("grman.disk_cache.total_size", want.Grman_disk_cache_total_size, uint(s.grman.stored_size()))
+		if want.Is_dirty != nil && *want.Is_dirty != s.IsDirty {
+			t.Errorf("%s state is_dirty: expected %v", msg, *want.Is_dirty)
+		}
 		if want.Cursor_visible != nil && *want.Cursor_visible != s.Modes.DECTCEM {
 			t.Errorf("%s state cursor_visible: expected %v", msg, *want.Cursor_visible)
 		}
@@ -1321,6 +1326,11 @@ func (st *screen_test_state) check(step screen_test_step) {
 			if ok != (expected != nil) || (ok && cwd != *expected) {
 				t.Errorf("%s state last_reported_cwd: expected %s got %q (reported: %v)", msg, want.Last_reported_cwd, cwd, ok)
 			}
+		}
+	}
+	if step.Dirty_lines != nil {
+		if got := s.linebuf.DirtyLines(); !slices.Equal(got, *step.Dirty_lines) {
+			t.Errorf("%s dirty_lines: expected %v got %v", msg, *step.Dirty_lines, got)
 		}
 	}
 	for y, want := range step.Bidi_records {

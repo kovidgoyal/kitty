@@ -51,6 +51,8 @@
     "as_text: {options: text} of the screen, as given by kitty.window.as_text(), options are the names of its arguments that are",
     "true, separated by commas.",
     "linebuf, history: the text of all screen and scrollback lines.",
+    "dirty_lines: [y, ...] the screen lines marked as needing to be rendered, in order. The op",
+    "update_only_line_graphics_data marks all lines and the screen clean.",
     "state: {attribute.path: value} of the screen, cursor: {attribute: value} of the cursor.",
     "cells: [[x, y, {attribute: value}], ...] of the cell at x, y or",
     "[[x1, y1, x2, y2, {attribute: value}], ...] of all cells in a rectangle, inclusive,",
