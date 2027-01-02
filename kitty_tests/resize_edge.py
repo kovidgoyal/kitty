@@ -10,6 +10,7 @@ from kitty.layout.base import lgd
 from kitty.rc.base import PayloadGetter
 from kitty.rc.resize_window import resize_window
 from kitty.rc.resize_window_edge import ResizeWindowEdge
+from kitty.tabs import Tab
 
 from . import layout as geometry_tests
 
@@ -76,6 +77,33 @@ class TestEdgeResize(geometry_tests.BaseSplitGeometryTest):
         if changed:
             tab.relayout()
         return changed
+
+    def test_directional_actions_prefer_trailing_edge(self):
+        for horizontal in (True, False):
+            shape = {'horizontal': horizontal, 'one': {'horizontal': horizontal, 'one': 1, 'two': 2}, 'two': 3}
+            layout, windows, tab = self.make_layout(shape, num=3)
+            root = layout.pairs_root
+            original = self.positions(layout)
+            positive, negative = ('towards_right', 'towards_left') if horizontal else ('towards_bottom', 'towards_top')
+            cell = lgd.cell_width if horizontal else lgd.cell_height
+            for window_id, divider in ((1, root.one), (2, root), (3, root)):
+                with self.subTest(horizontal=horizontal, window=window_id):
+                    tab.active_window = windows.id_map[window_id]
+                    Tab.resize_window(tab, positive, 2)
+                    self.ae(self.positions(layout), original | {id(divider): original[id(divider)] + 2 * cell})
+                    Tab.resize_window(tab, negative, 2)
+                    self.ae(self.positions(layout), original)
+
+    def test_directional_action_does_not_switch_edges_at_size_limit(self):
+        layout, windows, tab = self.make_layout({'one': {'one': 1, 'two': 2}, 'two': 3}, num=3)
+        tab.active_window = windows.id_map[2]
+        tab.os_window_id = 1
+        layout.pairs_root.move_divider(layout.pairs_root.width)
+        tab.relayout()
+        before = self.positions(layout)
+        with patch('kitty.tabs.ring_bell'):
+            Tab.resize_window(tab, 'towards_right', 2)
+        self.ae(self.positions(layout), before)
 
     def test_nested_edge_selection(self):
         shape = {'one': 1, 'two': {'one': 2, 'two': {'one': 3, 'two': 4}}}
