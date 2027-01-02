@@ -653,12 +653,12 @@ map(
 map('Select lines with the keyboard', 'start_line_selection --allow-fallback=shifted,ascii shift+v start_visual_selection line')
 map('Open a hyperlink with the keyboard', 'hyperlink_hints --allow-fallback=shifted,ascii o hyperlink_hints')
 map(
-    'Go back to the previous man page, or the archive a file is in',
+    'Go back to the previous man page, or the archive or folder a file is in',
     'man_back --allow-fallback=shifted,ascii ctrl+t man_back',
     long_text="""
 Go back to the man page shown before the one opened last, from a reference to
-it, see :ref:`pager_man`, or from a file in an archive to the list of the files
-in the archive, see :ref:`pager_archives`.
+it, see :ref:`pager_man`, or from a file in an archive or folder to the list of
+the files it was opened from, see :ref:`pager_archives` and :ref:`pager_folders`.
 """,
 )
 map(
@@ -744,7 +744,7 @@ map('Cursor mode: move down', 'cursor_down --mode=cursor --allow-fallback=shifte
 map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii k cursor_move up')
 map('Cursor mode: move up', 'cursor_up --mode=cursor up cursor_move up')
 map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii ctrl+p cursor_move up')
-map('Cursor mode: copy the selection, open the file of an archive, or move down', 'cursor_copy_or_down --mode=cursor enter cursor_copy_or_down')
+map('Cursor mode: copy the selection, open the file of an archive or folder, or move down', 'cursor_copy_or_down --mode=cursor enter cursor_copy_or_down')
 map('Cursor mode: move to the next word', 'cursor_next_word --mode=cursor --allow-fallback=shifted,ascii w cursor_word next')
 map(
     'Cursor mode: move to the next word, of WORDs, separated by blanks',
@@ -1019,7 +1019,8 @@ help_text = """\
 Display text in a pager with various features such as searching, copy/paste, etc.
 Text can come from the specified files or from STDIN. If no filename is specified
 and STDIN is not a TTY, it is used. The files are shown one at a time, with
-commands such as :code:`:next` to go to the next one.
+commands such as :code:`:next` to go to the next one. Folders and archives are
+shown as a list of the files in them, which can be opened.
 
 As in :program:`less`, the keys of the commands of arguments that start with
 :code:`+` are pressed once all of the text was read, for instance :code:`+G` to

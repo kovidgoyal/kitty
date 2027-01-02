@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,7 +24,8 @@ var _ = fmt.Print
 
 // Archives are shown as a listing of the files in them, as in vim. The files are
 // hyperlinks, that only the pager itself understands, which open the file in
-// the archive as the file after the archive, see files.go. Other compressed files
+// the archive as the file after the archive, see files.go, as do folders, which
+// are shown as a listing of only what is in them. Other compressed files
 // are shown as what they are when decompressed.
 //
 // What is unpacked is never written to disk, a goroutine, the producer, writes
@@ -45,15 +46,28 @@ var entry_link_pat = regexp.MustCompile(`\x1b\]8;[^;\x07\x1b]*;(?:` + archive_en
 // The text of a listing without its hyperlinks, which mean nothing outside the pager
 func without_entry_links(data []byte) []byte { return entry_link_pat.ReplaceAll(data, nil) }
 
-// A listing of an archive
-type archive_listing struct {
+// A listing of the files in an archive, or in a folder, see folder.go
+type file_listing struct {
+	// nil for a folder
 	archive *archive.Archive
-	lock    sync.Mutex
+	// The path of the folder, empty for an archive
+	folder string
+	lock   sync.Mutex
 	// Those found so far
 	entries []archive.Entry
+	// Whether there are no more to find
+	complete bool
+	// Signalled when the above change, uses lock
+	changed *sync.Cond
 }
 
-func (self *archive_listing) entry(number int) (ans archive.Entry, found bool) {
+func new_file_listing(a *archive.Archive, folder string) *file_listing {
+	ans := &file_listing{archive: a, folder: folder}
+	ans.changed = sync.NewCond(&ans.lock)
+	return ans
+}
+
+func (self *file_listing) entry(number int) (ans archive.Entry, found bool) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if number < 0 || number >= len(self.entries) {
@@ -62,23 +76,60 @@ func (self *archive_listing) entry(number int) (ans archive.Entry, found bool) {
 	return self.entries[number], true
 }
 
-// Write the lines of the entries as they are found
-func (self *archive_listing) write_to(w io.Writer) (err error) {
+// Add the entry, returning its number
+func (self *file_listing) add(e archive.Entry) int {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.entries = append(self.entries, e)
+	self.changed.Broadcast()
+	return len(self.entries) - 1
+}
+
+func (self *file_listing) set_complete() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.complete = true
+	self.changed.Broadcast()
+}
+
+// The entry with the number, waiting until it is found, false if there is none
+func (self *file_listing) wait_for_entry(number int) (ans archive.Entry, found bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	for number >= len(self.entries) && !self.complete {
+		self.changed.Wait()
+	}
+	if number >= len(self.entries) {
+		return
+	}
+	return self.entries[number], true
+}
+
+// Write the line of an entry, a link to open it with, if it can be opened
+func write_entry(w io.Writer, e archive.Entry, number int, can_open bool) error {
+	line := archive.DisplayName(e.Name)
+	if !e.IsFile() && e.Mode.IsDir() && !strings.HasSuffix(line, "/") {
+		line += "/"
+	}
+	if can_open {
+		line = fmt.Sprintf("\x1b]8;;%s%d\x1b\\%s\x1b]8;;\x1b\\", archive_entry_scheme, number, line)
+	}
+	if e.LinkTarget != "" {
+		line += " -> " + archive.DisplayName(e.LinkTarget)
+	}
+	_, err := io.WriteString(w, line+"\n")
+	return err
+}
+
+func write_archive_entry(w io.Writer, e archive.Entry, number int) error {
+	return write_entry(w, e, number, e.IsFile() || e.Mode.IsDir())
+}
+
+// Write the lines of the entries of the archive as they are found
+func (self *file_listing) write_archive(w io.Writer) (err error) {
+	defer self.set_complete()
 	lerr := self.archive.List(func(e archive.Entry) bool {
-		self.lock.Lock()
-		number := len(self.entries)
-		self.entries = append(self.entries, e)
-		self.lock.Unlock()
-		line := archive.DisplayName(e.Name)
-		if e.IsFile() {
-			line = fmt.Sprintf("\x1b]8;;%s%d\x1b\\%s\x1b]8;;\x1b\\", archive_entry_scheme, number, line)
-		} else if e.Mode&fs.ModeDir != 0 && !strings.HasSuffix(line, "/") {
-			line += "/"
-		}
-		if e.LinkTarget != "" {
-			line += " -> " + archive.DisplayName(e.LinkTarget)
-		}
-		_, err = io.WriteString(w, line+"\n")
+		err = write_archive_entry(w, e, self.add(e))
 		return err == nil
 	})
 	if err != nil {
@@ -87,17 +138,51 @@ func (self *archive_listing) write_to(w io.Writer) (err error) {
 	return lerr
 }
 
-// A file in an archive that is shown
-type archive_entry struct {
-	// The file that is the archive
-	parent  *shown_file
-	listing *archive_listing
-	number  int
-	name    string
+// Whether the name of an entry of an archive is that of something in the folder, at any depth
+func is_in_archive_folder(name, folder string) bool {
+	name, folder = path.Clean(name), path.Clean(folder)
+	switch {
+	case name == folder:
+		return false
+	case folder == ".":
+		return true
+	}
+	return strings.HasPrefix(name, strings.TrimSuffix(folder, "/")+"/")
 }
 
-// Start unpacking the data of the file, which is then to be read from what is returned, with the options
+// Write the lines of the entries that are in the folder of the archive, with
+// their numbers in the listing of all of it, which can still be read
+func (self *file_listing) write_archive_folder(w io.Writer, folder string) error {
+	for number := 0; ; number++ {
+		e, found := self.wait_for_entry(number)
+		if !found {
+			return nil
+		}
+		if is_in_archive_folder(e.Name, folder) {
+			if err := write_archive_entry(w, e, number); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// A file or folder in an archive that is shown
+type archive_entry struct {
+	// That of all of the archive
+	listing *file_listing
+	number  int
+	name    string
+	// The name of the folder in the archive, as it is there, empty for a file
+	folder string
+}
+
+// Start unpacking the data of the file, or listing the folder, which is then
+// to be read from what is returned, with the options
 func (self *archive_entry) read(opts *input_options) (*os.File, error) {
+	if self.folder != "" {
+		opts.kind, opts.fallback_kind, opts.listing = kind_text, kind_text, self.listing
+		return opts.produce(func(w io.Writer) error { return self.listing.write_archive_folder(w, self.folder) })
+	}
 	opts.is_file = true
 	return opts.produce(func(w io.Writer) error {
 		r, err := self.listing.archive.Open(self.number)
@@ -202,6 +287,13 @@ func (self *input_options) unpack(f *os.File) *os.File {
 		self.kind, self.fallback_kind = self.handling.binary, self.handling.binary
 		return f
 	}
+	if self.kind == kind_unknown && !self.live && !self.wrap_markers && is_folder(f) {
+		ans, err := self.list_folder(f)
+		if err != nil {
+			return failed(err)
+		}
+		return ans
+	}
 	self.detect_kind(f)
 	for range max_compression_layers {
 		var unpacked *os.File
@@ -233,13 +325,13 @@ func (self *input_options) unpack(f *os.File) *os.File {
 func (self *input_options) list_archive(f *os.File) (*os.File, error) {
 	var data io.ReaderAt
 	var size int64
-	path := ""
+	archive_path := ""
 	r := unread_part(f)
 	if r != nil {
 		// it stays open, to read the files in it, until it is not used any more
 		data, size = r, r.Size()
 		if self.handling.other_volumes {
-			path = f.Name()
+			archive_path = f.Name()
 		}
 	} else {
 		if err := self.ahead.read_all(f); err != nil {
@@ -248,8 +340,8 @@ func (self *input_options) list_archive(f *os.File) (*os.File, error) {
 		b := bytes.NewReader(self.ahead.data)
 		data, size = b, b.Size()
 	}
-	listing := &archive_listing{archive: archive.New(data, size, archive.Detect(data, size), path)}
-	ans, err := self.produce(listing.write_to)
+	listing := new_file_listing(archive.New(data, size, archive.Detect(data, size), archive_path), "")
+	ans, err := self.produce(listing.write_archive)
 	if err != nil {
 		return nil, err
 	}
@@ -292,10 +384,10 @@ func (self *input_options) decompress(f *os.File) (*os.File, error) {
 	})
 }
 
-// Open the file of the URL, if it is one of the listing of an archive, which
-// must be the document shown, as any text can have such URLs, returning
-// whether it is, and the message to show. The file is added after that of the archive.
-func (self *app) open_archive_entry(url string) (opened bool, msg string, err error) {
+// Open the file or folder of the URL, if it is one of the listing of an archive
+// or folder, which must be the document shown, as any text can have such URLs, returning
+// whether it is, and the message to show. It is added after the file shown.
+func (self *app) open_listed_file(url string) (opened bool, msg string, err error) {
 	d := self.document
 	if d.filter != nil {
 		d = d.filter.base
@@ -311,40 +403,68 @@ func (self *app) open_archive_entry(url string) (opened bool, msg string, err er
 	}
 	e, found := listing.entry(number)
 	if !found {
-		return true, "", fmt.Errorf("No such file in the archive")
+		return true, "", fmt.Errorf("No such file in the listing")
 	}
-	name := archive.DisplayName(e.Name)
-	if e.Encrypted {
-		return true, "", fmt.Errorf("%s is encrypted", name)
-	}
+	var file *shown_file
+	same := -1
 	fl := &self.files
+	if listing.archive == nil {
+		if self.is_disabled(feature_examine) {
+			return true, self.message, nil
+		}
+		p := path_in_folder(listing.folder, e.Name)
+		if err = check_can_open(p); err != nil {
+			return true, "", err
+		}
+		file, same = &shown_file{path: p}, fl.index_of_path(p)
+	} else {
+		name := archive.DisplayName(e.Name)
+		entry := &archive_entry{listing: listing, number: number, name: name}
+		if !e.IsFile() {
+			entry.folder = e.Name
+		} else if e.Encrypted {
+			return true, "", fmt.Errorf("%s is encrypted", name)
+		}
+		file = &shown_file{entry: entry}
+		same = slices.IndexFunc(fl.files, func(f *shown_file) bool {
+			return f.entry != nil && f.entry.listing == listing && f.entry.number == number
+		})
+	}
 	if len(fl.files) == 0 {
 		// so that it can be gone back to
 		fl.files, fl.current = []*shown_file{{path: d.name, doc: d, is_stdin: true}}, 0
 	}
 	parent := fl.files[fl.current]
-	entry := &archive_entry{parent: parent, listing: listing, number: number, name: name}
 	self.message = ""
-	if i := slices.IndexFunc(fl.files, func(f *shown_file) bool {
-		return f.entry != nil && f.entry.listing == listing && f.entry.number == number
-	}); i > -1 {
-		err = self.show_file(i)
-	} else {
-		err = self.add_file(&shown_file{path: parent.path + "::" + name, entry: entry})
+	if same > -1 {
+		// go back to where it was opened from last
+		fl.files[same].parent = parent
+		return true, self.message, self.show_file(same)
 	}
+	file.parent = parent
+	if file.entry != nil {
+		// that of the archive, not of a folder in it
+		of := parent
+		for of.entry != nil && of.entry.listing == listing {
+			of = of.parent
+		}
+		file.path = of.path + "::" + file.entry.name
+	}
+	err = self.add_file(file)
 	return true, self.message, err
 }
 
-// Go back from a file in an archive to the listing of the archive, and, with a
-// count, from that to the one it is in, returning whether a file in an archive is shown
-func (self *app) back_to_archive(count int) (bool, error) {
+// Go back from a file opened from the listing of an archive or folder to the
+// listing, and, with a count, from that to the one it was opened from, and so
+// on, returning whether the file shown was opened from a listing
+func (self *app) back_to_listing(count int) (bool, error) {
 	fl := &self.files
 	at := fl.current
 	for range max(1, count) {
-		if at < 0 || at >= len(fl.files) || fl.files[at].entry == nil {
+		if at < 0 || at >= len(fl.files) || fl.files[at].parent == nil {
 			break
 		}
-		at = slices.Index(fl.files, fl.files[at].entry.parent)
+		at = slices.Index(fl.files, fl.files[at].parent)
 	}
 	if at < 0 || at == fl.current {
 		return false, nil
@@ -352,7 +472,7 @@ func (self *app) back_to_archive(count int) (bool, error) {
 	return true, self.show_file(at)
 }
 
-// Whether the cursor of cursor mode is on a file in the listing of an archive
+// Whether the cursor of cursor mode is on a file in the listing of an archive or folder
 func (self *app) listing_link_at_cursor() bool {
 	return self.src.PrivateLinks() && self.link_at(self.visual.x, self.visual.y).url != ""
 }

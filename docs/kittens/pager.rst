@@ -43,7 +43,7 @@ Some of its features:
   :doc:`graphics protocol </graphics-protocol>`
 
 * Show the files in :ref:`archives <pager_archives>`, such as zip and tar files,
-  and open them by clicking them, and show compressed files decompressed
+  and in :ref:`folders <pager_folders>`, and open them by clicking them, and show compressed files decompressed
 
 * Show other binary files as :ref:`hex dumps <pager_binary_files>`
 
@@ -151,6 +151,7 @@ Zip, RAR and tar archives are supported, tar archives also when they are compres
 :program:`gzip`, :program:`bzip2`, :program:`xz` or :program:`zstd`. They are
 detected from their data, not their names, so files such as :file:`.docx`,
 :file:`.jar` and :file:`.epub`, which are zip archives, are shown as lists too.
+Clicking a folder in an archive shows a list of only what is in that folder.
 Nothing is extracted to disk. To get to a file in a compressed tar archive, all that is before it
 must be decompressed, which can take a while for large :program:`xz` and
 :program:`bzip2` ones. Encrypted files cannot be opened. An archive that is piped
@@ -160,6 +161,25 @@ Other files compressed with these programs, such as :file:`some.log.gz`, are
 shown decompressed. No more than 1 GiB is unpacked from a file.
 
 Use :opt:`kitten-pager.show_as` to show archives or compressed files as hex dumps instead.
+
+
+.. _pager_folders:
+
+Folders
+----------
+
+.. versionadded:: 1.0.0
+
+A folder is shown as a list of the files and folders directly in it, which are
+opened in the same way as the files in :ref:`archives <pager_archives>`, with
+:kbd:`ctrl+t` going back to the folder. Use :code:`:e` to read it again::
+
+    kitten pager some-folder
+
+Only files and folders, and symbolic links to them, can be opened from the list,
+not things such as named pipes and devices. In :ref:`secure mode
+<pager_secure_mode>` the list is shown, but nothing in it can be opened, unless
+:code:`examine` is allowed.
 
 
 .. _pager_binary_files:
@@ -228,7 +248,7 @@ Keys                                        Action
 :kbd:`o`                                    Move the cursor to the other end of the selection
 :kbd:`iw` :kbd:`aw` :kbd:`iW` :kbd:`aW`     Select the word of the cursor, or with the blanks next to it, or the WORD
 :kbd:`y`                                    Copy the selection to the clipboard
-:kbd:`Enter`                                Copy the selection, or open the file of an :ref:`archive <pager_archives>` at the cursor, or move down
+:kbd:`Enter`                                Copy the selection, or open the file of an :ref:`archive <pager_archives>` or :ref:`folder <pager_folders>` at the cursor, or move down
 :kbd:`yy` :kbd:`Y`                          Copy the line of the cursor to the clipboard
 :kbd:`y` and a move                         Copy the text the move goes over, such as :kbd:`yw`, :kbd:`y$` or :kbd:`yiw`
 :kbd:`Esc`                                  Stop selecting, or leave cursor mode

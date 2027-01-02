@@ -91,8 +91,8 @@ type input_options struct {
 	// file, and the error that kept it from being unpacked, if any, see archive.go
 	producers  []*producer
 	unpack_err error
-	// The listing the input is, if it is one of an archive
-	listing *archive_listing
+	// The listing the input is, if it is one of an archive or folder
+	listing *file_listing
 	// The offset in its file at which reading the input starts, for a hex dump
 	offset int64
 	// Called with the offset in f where reading it stopped, if f is a regular

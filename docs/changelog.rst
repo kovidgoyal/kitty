@@ -203,7 +203,7 @@ Detailed list of changes
 
 - pager kitten: Show :ref:`archives <pager_archives>`, such as zip, RAR and tar
   files, as a list of the files in them, which can be opened in the pager, and
-  show other compressed files decompressed
+  show other compressed files decompressed. Folders are shown as lists too
 
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster

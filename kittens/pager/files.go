@@ -30,6 +30,8 @@ type shown_file struct {
 	doc *document
 	// The file in an archive that it is, if it is one, see archive.go
 	entry *archive_entry
+	// The listing of an archive or folder that it was opened from last, if any
+	parent *shown_file
 	// Whether it is STDIN
 	is_stdin bool
 }
@@ -125,7 +127,7 @@ func (self *app) show_file_at(i int, reload bool) error {
 		f.Close()
 		return err
 	}
-	if self.file_opts.highlight && !opts.follow {
+	if self.file_opts.highlight && !opts.follow && opts.listing == nil {
 		opts.highlight = &highlight_spec{path: path, syntax: self.file_opts.syntax, is_named: file.entry != nil}
 	}
 	self.start_reading(f, opts)

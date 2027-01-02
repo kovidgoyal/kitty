@@ -232,8 +232,8 @@ type document struct {
 	input_path   string
 	input_opts   input_options
 	input_offset atomic.Int64
-	// The listing the text is, if it is one of an archive, see archive.go
-	listing atomic.Pointer[archive_listing]
+	// The listing the text is, if it is one of an archive or folder, see archive.go
+	listing atomic.Pointer[file_listing]
 	// Whether the input is shown as a hex dump, set before it is read
 	hex_dumped atomic.Bool
 	// Whether the input is a picture that is still read or rendered, of which nothing is shown until that is done

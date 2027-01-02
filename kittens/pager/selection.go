@@ -228,7 +228,7 @@ func (self *app) link_at(x, y int) row_link {
 // terminal replies later, see on_open_url_response(). The terminal opens it
 // when secure mode disables running programs to open links with, see secure.go.
 func (self *app) open_url(raw, text string, serial uint32) (string, error) {
-	if opened, msg, err := self.open_archive_entry(raw); opened {
+	if opened, msg, err := self.open_listed_file(raw); opened {
 		return msg, err
 	}
 	if opened, msg, err := self.open_man_url(raw); opened {
@@ -420,9 +420,9 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 			if link.url != "" {
 				if _, err := self.open_url(link.url, link.text, ev.Serial); err != nil {
 					self.message = err.Error()
-					return self.draw()
 				}
-				return nil
+				// there can be a message even without an error, such as in secure mode
+				return self.draw()
 			}
 		}
 		return nil
