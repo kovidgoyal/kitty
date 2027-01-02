@@ -118,16 +118,10 @@ else:
                 pid = int(x)
             except Exception:
                 continue
-            try:
-                with open(f'/proc/{x}/stat', 'rb') as f:
-                    raw = f.read().decode('utf-8')
-            except OSError:
-                continue
-            try:
-                q = int(raw.split(' ', 5)[4])
-            except Exception:
-                continue
-            ans[q].append(pid)
+            # Not read from /proc/pid/stat as that also has the process name,
+            # which can contain spaces and invalid UTF-8
+            with suppress(OSError):  # process exited
+                ans[os.getpgid(pid)].append(pid)
         return ans
 
     def abspath_of_exe(pid: int) -> str:
