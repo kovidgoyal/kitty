@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/kovidgoyal/imaging"
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
@@ -26,7 +27,7 @@ var _ = fmt.Print
 // text is only as many blank lines as the picture takes up rows, so that it is
 // scrolled as text is, see View.layout_picture(). When lines are wrapped the
 // picture is scaled down to fit in the window, otherwise it is shown at its full
-// size. Animations show only their first frame.
+// size. For those that are animations see animation.go.
 
 // The largest width and height of an image in the graphics protocol of kitty
 const max_picture_dimension = 10000
@@ -67,11 +68,15 @@ type picture struct {
 	file   []byte
 	img    image.Image
 	opaque bool
+	// Whether it can have more than one frame, and the frames, if they were
+	// decoded with the first, until they are used, see decode_animation()
+	animated bool
+	frames   atomic.Pointer[imaging.Image]
 	// The pixels at the levels used so far, see at_level()
 	levels [max_picture_levels]*picture_pixels
 }
 
-// Only the first frame, as all the frames of a long animation are a lot of pixels
+// Only the first frame, so that it is shown without waiting for all the frames to be decoded
 func decode_gif(data []byte, size image.Rectangle) (image.Image, error) {
 	frame, err := gif.Decode(bytes.NewReader(data))
 	if err != nil || frame.Bounds() == size {
@@ -79,6 +84,24 @@ func decode_gif(data []byte, size image.Rectangle) (image.Image, error) {
 	}
 	// the frame can be smaller than the image
 	return imaging.Paste(imaging.New(size.Dx(), size.Dy(), image.Transparent), frame, frame.Bounds().Min), nil
+}
+
+// Decode all the frames in the data. A limit on the number of pixels also
+// disables the use of ImageMagick.
+func decode_all_frames(data []byte) (*imaging.Image, error) {
+	ans, _, err := imaging.DecodeAll(bytes.NewReader(data), imaging.Backends(imaging.GO_IMAGE), imaging.MaxPixels(max_animation_pixels))
+	if err == nil && (ans == nil || len(ans.Frames) == 0) {
+		err = fmt.Errorf("it has no image data")
+	}
+	return ans, err
+}
+
+// The frames of an animation, which are not kept, as they can be a lot of data
+func (self *picture) decode_animation() (*imaging.Image, error) {
+	if ans := self.frames.Swap(nil); ans != nil {
+		return ans, nil
+	}
+	return decode_all_frames(self.file)
 }
 
 // Decode the image in data. Only the decoders built into the pager are used,
@@ -97,16 +120,29 @@ func decode_picture(data []byte) (*picture, error) {
 	ans := &picture{format: strings.ToUpper(format), file: data}
 	if format == "gif" {
 		ans.img, err = decode_gif(data, image.Rect(0, 0, cfg.Width, cfg.Height))
+		ans.animated = true
 	} else {
-		// a limit on the number of pixels also disables the use of ImageMagick
-		ans.img, err = imaging.Decode(bytes.NewReader(data), imaging.Backends(imaging.GO_IMAGE), imaging.MaxPixels(max_picture_pixels))
+		var frames *imaging.Image
+		if frames, err = decode_all_frames(data); err == nil {
+			ans.img = frames.SingleFrame()
+			if len(frames.Frames) > 1 {
+				ans.animated = true
+				ans.frames.Store(frames)
+				// the still image of some animations is not one of their frames
+				for canvas := range composed_frames(frames, frames.Bounds().Dx(), frames.Bounds().Dy()) {
+					ans.img = canvas
+					break
+				}
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	// its orientation can swap its width and height
 	ans.width, ans.height = ans.img.Bounds().Dx(), ans.img.Bounds().Dy()
-	ans.opaque = imaging.IsOpaque(ans.img)
+	// the other frames of an animation can be transparent
+	ans.opaque = !ans.animated && imaging.IsOpaque(ans.img)
 	return ans, nil
 }
 

@@ -138,7 +138,7 @@ func (self *app) on_graphics_reply(gc *graphics.GraphicsCommand) error {
 		self.graphics_supported = gc.ResponseMessage() == "OK"
 		return nil
 	}
-	if self.images.media.HandleResponse(gc) {
+	if self.images.media.HandleResponse(gc) || self.images.on_frame_reply(gc, self.term) {
 		return nil
 	}
 	if self.zstd.HandleResponse(gc) {

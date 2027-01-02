@@ -39,7 +39,7 @@ Some of its features:
   :opt:`scrollback_pager` of kitty, those of the scrollback
 
 * Show image files, such as PNG, JPEG, GIF, WebP, JPEG XL, TIFF and BMP, as
-  :ref:`images <pager_image_files>`, in terminals that support the
+  :ref:`images <pager_image_files>`, playing animations, in terminals that support the
   :doc:`graphics protocol </graphics-protocol>`
 
 * Show other binary files as :ref:`hex dumps <pager_binary_files>`
@@ -110,8 +110,8 @@ the window are scaled down to fit in it. Press :kbd:`-` then :kbd:`S`, which for
 text switches between wrapping and cutting lines, to see the image at its full
 size, scrolling it as text is scrolled, and again to go back. Use
 :option:`--chop-long-lines <kitty +kitten pager --chop-long-lines>` to start at
-full size. Saving, with :kbd:`s`, saves a copy of the image file. Only the first
-frame of animations is shown. Images in text formats, such as SVG, are shown as
+full size. Saving, with :kbd:`s`, saves a copy of the image file. Animations are
+played, in a loop. Images in text formats, such as SVG, are shown as
 text, and so is data piped to the pager, though an image file can be its
 STDIN, as in :code:`kitten pager < photo.jpg`. Use :opt:`kitten-pager.show_as` to
 show some, or all, image formats as hex dumps or text instead.

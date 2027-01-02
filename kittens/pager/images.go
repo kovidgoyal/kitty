@@ -208,11 +208,13 @@ type images_state struct {
 	// Whether the terminal supports zstd compression of image data
 	use_zstd bool
 	// How the data of images is sent to it
-	media   graphics.VerifiedMedia
-	placed  map[int]shown_image
-	ids     map[int]uint32
-	next_id uint32
-	sent    map[uint32]uint64
+	media graphics.VerifiedMedia
+	// The animation of the picture shown, if it is one, see animation.go
+	animation *animation
+	placed    map[int]shown_image
+	ids       map[int]uint32
+	next_id   uint32
+	sent      map[uint32]uint64
 }
 
 func (self *images_state) init() {
@@ -287,6 +289,7 @@ func (self *images_state) update(shown []shown_image, term terminal, src *Source
 // Delete the images placed in the terminal and forget those transmitted to
 // it, as the input they are of was replaced. Placement ids are not used again.
 func (self *images_state) reset(term terminal) {
+	self.stop_animation()
 	self.update(nil, term, nil)
 	clear(self.ids)
 	clear(self.sent)
@@ -295,6 +298,7 @@ func (self *images_state) reset(term terminal) {
 // The terminal deleted the images transmitted to it, as it does when the
 // pager is suspended, so they are transmitted again when they are shown
 func (self *images_state) lost() {
+	self.stop_animation()
 	clear(self.placed)
 	clear(self.sent)
 }

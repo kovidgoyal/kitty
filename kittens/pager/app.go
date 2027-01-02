@@ -552,6 +552,7 @@ func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error
 
 // Called when the input has grown or ended, or failed, or the search found more
 func (self *app) on_wakeup() error {
+	self.images.send_frames(self.term)
 	// a man page formatted by man, see man.go
 	if err := self.on_man_page(); err != nil {
 		return err

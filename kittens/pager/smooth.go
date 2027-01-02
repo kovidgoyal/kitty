@@ -128,6 +128,7 @@ func (self *app) define_region(horizontal bool) {
 // their images, if the terminal does not have them
 func (self *app) paint_images(frame Frame) {
 	self.images.update(frame.Images, self.term, self.src)
+	self.start_animation()
 	for _, p := range self.src.VirtualPlacements(self.virtual_sent) {
 		self.virtual_sent++
 		if self.images.transmit(p.Image, p.Cmd.Id, self.term, self.src) {
