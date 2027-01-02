@@ -193,7 +193,8 @@ Detailed list of changes
 - unicode-input kitten: Open and search for characters by name faster
 
 - pager kitten: Show files that are images, such as PNG and JPEG, :ref:`as
-  images <pager_image_files>`
+  images <pager_image_files>`, and other binary files as :ref:`hex dumps
+  <pager_binary_files>`
 
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster

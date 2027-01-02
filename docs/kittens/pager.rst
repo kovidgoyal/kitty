@@ -42,6 +42,8 @@ Some of its features:
   :ref:`images <pager_image_files>`, in terminals that support the
   :doc:`graphics protocol </graphics-protocol>`
 
+* Show other binary files as :ref:`hex dumps <pager_binary_files>`
+
 * Highlight the syntax of source code files, of :file:`kitty.conf` and the
   other config files of kitty, and of :ref:`session files <sessions>`, with
   :program:`pygments` style color schemes, for light and dark terminals
@@ -98,8 +100,8 @@ Image files
 .. versionadded:: 1.0.0
 
 A file that is an image is shown as the image, if the terminal supports
-the :doc:`graphics protocol </graphics-protocol>`, rather than as
-the garbage its data is as text::
+the :doc:`graphics protocol </graphics-protocol>`, otherwise it is shown as a
+:ref:`hex dump <pager_binary_files>`::
 
     kitten pager photo.jpg notes.txt screenshot.png
 
@@ -112,6 +114,22 @@ full size. Saving, with :kbd:`s`, saves a copy of the image file. Only the first
 frame of animations is shown. Images in text formats, such as SVG, are shown as
 text, and so is data piped to the pager, though an image file can be its
 STDIN, as in :code:`kitten pager < photo.jpg`.
+
+
+.. _pager_binary_files:
+
+Binary files
+---------------
+
+.. versionadded:: 1.0.0
+
+A file that is neither text nor an image is shown as a hex dump, in the format
+of :code:`hexdump -C`: the offset of each row of bytes, the bytes, and the
+ASCII characters they are. A dump is text, so it can be searched, such as for
+:code:`7f 45`, copied and saved. Text that continues in the next row is not found by
+searches. Only the first 128 MiB of a file are shown. A file is binary if it has
+NUL bytes, or many control codes, near its start. Data piped to the pager is
+always shown as text.
 
 
 .. _pager_continuous_scrolling:

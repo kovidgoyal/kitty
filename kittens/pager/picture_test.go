@@ -76,8 +76,8 @@ func TestPictureDetection(t *testing.T) {
 		{"empty", "", ""},
 	} {
 		f := open_data(t, []byte(c.data))
-		if got := is_picture_file(f); got != (c.expected != "") {
-			t.Fatalf("%s: is a picture: %v", c.name, got)
+		if got := kind_of_file(f); (got == kind_picture) != (c.expected != "") {
+			t.Fatalf("%s: is of kind: %v", c.name, got)
 		}
 		if c.expected == "" {
 			continue

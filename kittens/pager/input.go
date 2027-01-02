@@ -68,9 +68,10 @@ type input_options struct {
 	// How to highlight the syntax of the input, once all of it is read,
 	// nil to not, see app.highlight_input(). Unused by read_input().
 	highlight *highlight_spec
-	// Whether to show a file that is an image as the image, see picture.go.
-	// Unused by read_input().
-	pictures bool
+	// What to show the input as, see file_kind.go
+	kind file_kind
+	// The offset in its file at which reading the input starts, for a hex dump
+	offset int64
 	// Called with the offset in f where reading it stopped, if f is a regular
 	// file, so that it can be read again from there, nil for none, see follow.go
 	stopped func(offset int64)
@@ -89,6 +90,8 @@ type input_options struct {
 type input_decoders struct {
 	// nil for the rows of the screen of a window of kitty, which have none
 	overstrike *overstrike_decoder
+	// nil unless the input is shown as a hex dump, in which case the others are nil
+	hex *hex_dumper
 	// nil unless input_options.man_links
 	man_links *man_linker
 }
@@ -96,6 +99,10 @@ type input_decoders struct {
 // The decoders for input read with the options
 func new_input_decoders(opts input_options) *input_decoders {
 	ans := &input_decoders{}
+	if opts.kind == kind_hex {
+		ans.hex = new_hex_dumper(opts.offset)
+		return ans
+	}
 	if !opts.wrap_markers && !opts.live {
 		ans.overstrike = new_overstrike_decoder()
 	}
@@ -169,6 +176,8 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		switch {
 		case rerr != nil:
 			return rerr
+		case opts.decoders != nil && opts.decoders.hex != nil && opts.decoders.hex.full():
+			return nil
 		case !eof:
 		case !follow, opts.keep_following != nil && !opts.keep_following():
 			return nil
@@ -182,6 +191,9 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 					return err
 				}
 				src.Clear()
+				if opts.decoders != nil && opts.decoders.hex != nil {
+					opts.decoders.hex.restart()
+				}
 				grew()
 				continue
 			}
@@ -211,6 +223,9 @@ func prepare_input(data []byte, eof bool, opts input_options) []byte {
 		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
 	}
 	if d := opts.decoders; d != nil {
+		if d.hex != nil {
+			return d.hex.decode(data, eof)
+		}
 		if d.overstrike != nil {
 			data = d.overstrike.decode(data, eof)
 		}

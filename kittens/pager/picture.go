@@ -4,7 +4,6 @@ package pager
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"image"
 	"image/gif"
@@ -12,7 +11,6 @@ import (
 	"math"
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/kovidgoyal/imaging"
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
@@ -37,9 +35,6 @@ const max_picture_dimension = 10000
 // huge number of them
 const max_picture_pixels = max_picture_dimension * max_picture_dimension
 
-// How much of a file is looked at to tell if it is text
-const picture_sniff_size = 4096
-
 // The id on the terminal of the picture at its full size, those of it at
 // smaller sizes are after it, see picture.at_level()
 const first_picture_id = 1
@@ -55,52 +50,6 @@ const media_query_id = graphics_query_id + 1
 
 // The key of the picture at the level, in place of those of vt.Images, which count up from one
 func picture_key(level int) uint64 { return math.MaxUint64 - uint64(level) }
-
-// Whether the data, the start of a file, is not text
-func is_binary(data []byte) bool {
-	if bytes.IndexByte(data, 0) > -1 {
-		return true
-	}
-	for len(data) > 0 {
-		r, n := utf8.DecodeRune(data)
-		if r == utf8.RuneError && n == 1 {
-			// a char can be cut by the end of the data
-			return utf8.FullRune(data)
-		}
-		data = data[n:]
-	}
-	return false
-}
-
-// The part of the file that is not read yet, nil if it is not a regular file
-func unread_part(f *os.File) *io.SectionReader {
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		return nil
-	}
-	pos, err := f.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return nil
-	}
-	return io.NewSectionReader(f, pos, max(0, st.Size()-pos))
-}
-
-// Whether what is not read yet of f is an image that can be shown, judging by
-// its data, not its name. Images in text formats are text. The position in f
-// does not change.
-func is_picture_file(f *os.File) bool {
-	r := unread_part(f)
-	if r == nil {
-		return false
-	}
-	head := make([]byte, picture_sniff_size)
-	n, err := r.ReadAt(head, 0)
-	if (err != nil && !errors.Is(err, io.EOF)) || !is_binary(head[:n]) {
-		return false
-	}
-	_, _, err = image.DecodeConfig(r)
-	return err == nil
-}
 
 // The pixels of an image as they are transmitted to the terminal
 type picture_pixels struct {
@@ -161,7 +110,7 @@ func decode_picture(data []byte) (*picture, error) {
 	return ans, nil
 }
 
-// Read what is not read yet of f, which is_picture_file() is true for
+// Read what is not read yet of f, which is a picture, see file_kind.go
 func read_picture(f *os.File) (*picture, error) {
 	r := unread_part(f)
 	if r == nil {
@@ -315,11 +264,8 @@ func (self *View) picture_shown() []shown_image {
 
 // Read the input of the document as a picture, called by the goroutine
 // reading it, with f, which is not read if false is returned, as it is then to
-// be shown as text
+// be shown as a hex dump
 func (self *app) read_picture_input(f *os.File, d *document) bool {
-	if !is_picture_file(f) {
-		return false
-	}
 	// the terminal tells whether it can show it
 	<-self.graphics_known
 	if !self.graphics_supported {

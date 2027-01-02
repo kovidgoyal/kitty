@@ -83,9 +83,11 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man",
-		// not the text of a screen or a man page, see picture.go
-		pictures: opts.Role == "pager" && !opts.WrapMarkers && !opts.LiveInput}
+	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
+	if opts.Role != "pager" || opts.WrapMarkers || opts.LiveInput {
+		// the text of a screen or a man page
+		in_opts.kind = kind_text
+	}
 	// the colors change with those of the terminal, see colors.go
 	lp, err := loop.New(loop.ColorSchemeChangeNotifications)
 	if err != nil {
@@ -117,10 +119,13 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		in_opts.highlight = &highlight_spec{path: path, syntax: syntax}
 	}
+	if in_opts.kind == kind_unknown {
+		in_opts.kind = kind_of_file(input_file)
+	}
 	// shared by fits_in_window() and the reading of the rest of the input
 	in_opts.decoders = new_input_decoders(in_opts)
 	// live input does not end, so whether it fits is not known
-	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 && !(in_opts.pictures && is_picture_file(input_file)) {
+	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 && in_opts.kind != kind_picture {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps
