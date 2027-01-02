@@ -859,14 +859,14 @@ var default_cwd string
 var use_light_colors bool
 
 func shell_output(selections []string) string {
-	return strings.Join(utils.Map(shlex.Quote, selections), " ")
+	return strings.Join(utils.Map(shlex.QuoteForShell, selections), " ")
 }
 
 func for_shell_relative(x string) string {
 	if rel, is_under, err := utils.RelativeIfUnder(default_cwd, x, false); err == nil && is_under {
 		x = rel
 	}
-	return shlex.Quote(x)
+	return shlex.QuoteForShell(x)
 }
 
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {

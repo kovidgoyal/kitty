@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -189,6 +190,22 @@ func Split(s string) (ans []string, err error) {
 	return
 }
 
+var portable_quote_replacer = sync.OnceValue(func() *strings.Replacer {
+	return strings.NewReplacer("'", `'"'"'`, `\`, `'"\\"'`)
+})
+
+// QuoteForShell quotes the string so that it is a single word for POSIX shells,
+// and also for fish, in which, unlike in them, a backslash escapes in single
+// quotes, so the result of Quote() is not safe in it
+func QuoteForShell(s string) string {
+	if strings.Contains(s, `\`) {
+		return "'" + portable_quote_replacer().Replace(s) + "'"
+	}
+	return Quote(s)
+}
+
+// Quote the string for POSIX shells, and other things that parse text as they
+// do. Use QuoteForShell() for text run by the shell of the user.
 func Quote(s string) string {
 	if s == "" {
 		return s

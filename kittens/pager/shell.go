@@ -40,7 +40,7 @@ func (self *app) expand_command(command string) string {
 			b.WriteByte('%')
 			i++
 		case self.input_path != "":
-			b.WriteString(shlex.Quote(self.input_path))
+			b.WriteString(shlex.QuoteForShell(self.input_path))
 		default:
 			b.WriteByte('%')
 		}

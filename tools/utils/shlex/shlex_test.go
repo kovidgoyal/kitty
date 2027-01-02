@@ -1,6 +1,8 @@
 package shlex
 
 import (
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -156,4 +158,38 @@ func TestExpandANSICEscapes(t *testing.T) {
 		}
 	}
 
+}
+
+// A quoted string is the same word in all shells, and for Split()
+func TestQuoteForShell(t *testing.T) {
+	words := []string{`a b`, `it's`, `\`, `a\`, `\'`, `x\'";echo pwned;#`, `\\''\n$HOME`, "`x` $(y)\nz", "!x*?~"}
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = QuoteForShell(w)
+	}
+	command := strings.Join(quoted, " ")
+	actual, err := Split(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(words, actual); diff != "" {
+		t.Fatalf("Split: %s\n%s", command, diff)
+	}
+	for _, shell := range []string{"sh", "bash", "zsh", "fish"} {
+		exe, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		args := []string{"-c", "printf '%s\\0' " + command}
+		if shell == "fish" {
+			args = append([]string{"--no-config"}, args...)
+		}
+		out, err := exec.Command(exe, args...).Output()
+		if err != nil {
+			t.Fatalf("%s failed: %v", shell, err)
+		}
+		if diff := cmp.Diff(strings.Join(words, "\x00")+"\x00", string(out)); diff != "" {
+			t.Fatalf("%s: %s\n%s", shell, command, diff)
+		}
+	}
 }
