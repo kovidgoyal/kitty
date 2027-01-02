@@ -66,49 +66,49 @@ class TestSQP(BaseTest):
         self.ae([(n.location, n.query) for n in tree.iter_token_nodes()], [('id', 'a"b'), ('id', 'c d')])
 
     def test_search_query_quoted_tokens(self):
-        from kitty.search_query_parser import AndNode, NotNode, OrNode, ParseException, TokenNode, build_tree
+        from kitty.search_query_parser import AndNode, NoLocation, NotNode, OrNode, SearchTreeNode, TokenNode, build_tree
+
+        def as_tuple(n: SearchTreeNode) -> tuple:
+            if isinstance(n, TokenNode):
+                return n.location, n.query
+            if isinstance(n, NotNode):
+                return 'NOT', as_tuple(n.rhs)
+            assert isinstance(n, (AndNode, OrNode))
+            return 'AND' if isinstance(n, AndNode) else 'OR', as_tuple(n.lhs), as_tuple(n.rhs)
+
+        def t(q: str, expected: tuple, allow_no_location: bool = True) -> None:
+            with self.subTest(q=q, allow_no_location=allow_no_location):
+                self.ae(as_tuple(build_tree(q, ('id', 'title', 'env'), allow_no_location)), expected)
+
+        # Quoted values, optionally with a space after the colon
+        for allow_no_location in (True, False):
+            t('title: "foo"', ('title', 'foo'), allow_no_location)
+            t('env:"FOO=bar"', ('env', 'FOO=bar'), allow_no_location)
+            t('not id:1 or id:2', ('OR', ('NOT', ('id', '1')), ('id', '2')), allow_no_location)
 
         # A quoted word after a field that already has a value must not replace it
-        for q in ('id:1 "2"', 'title:foo "bar"', 'title:foo""', 'id:1"foo"', 'env:FOO="bar"', 'env:FOO=""', 'title:a: "b"', 'title:"a" "b"'):
-            self.assertRaises(ParseException, build_tree, q, ('id', 'title', 'env'), False)
+        t('id:1 "2"', ('AND', ('id', '1'), ('all', '2')))
+        t('title:foo""', ('AND', ('title', 'foo'), ('all', '')))
+        t('title:a: "b"', ('AND', ('title', 'a:'), ('all', 'b')))
 
-        # Space after a bare field prefix is still accepted for field:"value", and quoted env values still work
-        for q, expected in (('title: "foo"', ('title', 'foo')), ('env:"FOO=bar"', ('env', 'FOO=bar'))):
-            tree = build_tree(q, ('title', 'env'), False)
-            self.ae(isinstance(tree, TokenNode), True)
-            self.ae((tree.location, tree.query), expected)
+        # Quoted operators are words
+        t('"not" foo', ('AND', ('all', 'not'), ('all', 'foo')))
+        t('foo "and" bar', ('AND', ('all', 'foo'), ('AND', ('all', 'and'), ('all', 'bar'))))
+        t('foo "OR" bar', ('AND', ('all', 'foo'), ('AND', ('all', 'OR'), ('all', 'bar'))))
+        t('title:"or" "and"', ('AND', ('title', 'or'), ('all', 'and')))
 
-        # With allow_no_location=True, a following quoted word is an implicit AND term
-        for q, expected in (
-            ('id:1 "2"', [('id', '1'), ('all', '2')]),
-            ('title:foo "bar"', [('title', 'foo'), ('all', 'bar')]),
-            ('title:foo ""', [('title', 'foo'), ('all', '')]),
-            ('title:a: "b"', [('title', 'a:'), ('all', 'b')]),
+        # Without allow_no_location these are errors that say how to quote values
+        for q, word in (
+            ('id:1 "2"', '2'),
+            ('title:foo""', ''),
+            ('env:FOO="bar"', 'bar'),
+            ('title:a: "b"', 'b'),
+            ('title:"a" "b"', 'b'),
+            ('title:a "id:1"', 'id:1'),
+            ('id:1 "or" id:2', 'or'),
+            ('id:1 "and" id:2', 'and'),
+            ('"not" id:1', 'not'),
         ):
-            tree = build_tree(q, ('id', 'title'), True)
-            self.ae(isinstance(tree, AndNode), True)
-            self.ae([(n.location, n.query) for n in tree.iter_token_nodes()], expected)
-
-        # Quoted operator names must be parsed as literal words, not boolean operators
-        for q, expected in (
-            ('"not" foo', [('all', 'not'), ('all', 'foo')]),
-            ('foo "and" bar', [('all', 'foo'), ('all', 'and'), ('all', 'bar')]),
-            ('foo "or" bar', [('all', 'foo'), ('all', 'or'), ('all', 'bar')]),
-            ('id:1 and "not"', [('id', '1'), ('all', 'not')]),
-            ('title:"or" "and"', [('title', 'or'), ('all', 'and')]),
-            ('title:foo "or" bar', [('title', 'foo'), ('all', 'or'), ('all', 'bar')]),
-        ):
-            tree = build_tree(q, ('id', 'title'), True)
-            self.ae(isinstance(tree, NotNode), False)
-            self.ae([(n.location, n.query) for n in tree.iter_token_nodes()], expected)
-
-        # Verify actual boolean structure for quoted "or" (not an OrNode)
-        or_tree = build_tree('foo "or" bar', ('id', 'title'), True)
-        self.ae(isinstance(or_tree, AndNode), True)
-        self.ae(isinstance(or_tree, OrNode), False)
-        self.ae(isinstance(or_tree.rhs, AndNode), True)
-        self.ae([(n.location, n.query) for n in or_tree.iter_token_nodes()], [('all', 'foo'), ('all', 'or'), ('all', 'bar')])
-
-        # Quoted "or" / "and" / "not" with allow_no_location=False must fail as missing location
-        for q in ('id:1 "or" id:2', 'id:1 "and" id:2', 'id:1 "not" id:2', '"not" id:1'):
-            self.assertRaises(ParseException, build_tree, q, ('id',), False)
+            with self.subTest(q=q), self.assertRaises(NoLocation) as cm:
+                build_tree(q, ('id', 'title', 'env'))
+            self.assertIn(f'No location specified before "{word}". To use quotes, quote the entire value', cm.exception.msg)
