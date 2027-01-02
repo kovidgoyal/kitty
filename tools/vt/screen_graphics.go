@@ -65,6 +65,16 @@ func (self *Screen) scroll_past_image(count uint) {
 	}
 }
 
+// Whether the t=f, t=t and t=s transmission media are blocked because loading images with them failed too often, which
+// is how a program searches for files. Matches unverified_image_media_blocked() in screen.c
+func (self *Screen) UnverifiedImageMediaBlocked() bool { return self.grman.unverified_limit.blocked }
+
+// Allow the t=f, t=t and t=s transmission media again and forget the failures so far. Only for when the user resets the
+// terminal, never for programs. Matches allow_unverified_image_media() in screen.c
+func (self *Screen) AllowUnverifiedImageMedia() {
+	*self.grman.unverified_limit = unverified_media_limit{}
+}
+
 // Handle a graphics command, writing the reply, if any, to Output. Matches screen_handle_graphics_command()
 func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	x, y := self.Cursor.X, self.Cursor.Y
@@ -74,6 +84,11 @@ func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) 
 		c := *cmd
 		c.Original_medium, c.Transmission_type = cmd.Transmission_type, 0
 		cmd = &c
+	} else if cmd.Handle_verb == 'x' {
+		// Restoring that the unverified media are blocked, see WriteState(). There is no command to unblock them, only
+		// the user can.
+		grman.unverified_limit.blocked = true
+		return
 	} else if cmd.Handle_verb != 0 {
 		// the image of a handle can be on the screen that is not in use
 		if cmd.Handle_verb != 'n' && cmd.Handle_verb != 'u' && cmd.Handle_verb != 'b' && grman.img_by_handle(cmd.Image_handle) == nil {

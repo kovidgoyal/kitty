@@ -1484,6 +1484,11 @@ func (self *Screen) write_deferred_state(token string, min_deferred_size int, ex
 		w.unfinished_transmission(self.main_grman, false)
 	}
 	w.forget_handles()
+	if self.UnverifiedImageMediaBlocked() {
+		// After the transmissions above, which can be ones that programs made with these media. A private command, as
+		// programs must not be able to tell.
+		w.private_command(&w.sb, 'x', 0, "", "")
+	}
 	// the data of the images, which can be sent along with what comes next
 	var deferred *DeferredImageData
 	if alt {

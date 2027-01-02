@@ -47,7 +47,8 @@ type ImageFilePolicy struct {
 	// must not block when that is slow. It is called with the arguments of ReadImageData(), usually returns what that did
 	// and has to log errors itself. The data must not be used by the application afterwards. The fields that decide what
 	// is ok to read are then not used.
-	ReadData func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok bool)
+	// partial is whether the file or object has more data after what was asked for, or less than size.
+	ReadData func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok, partial bool)
 	// Called with the reasons for failing to read files, where the program is told only a generic error, to not reveal
 	// anything about the file system, and with the errors in commands that are not reported to the program at all, so
 	// this is where the user can find out why commands failed.
@@ -311,10 +312,14 @@ func (self *graphics_manager) read_img_file(f io.ReaderAt, size int64, sz uint64
 	if size > 0 && offset < uint64(size) {
 		available = uint64(size) - offset
 	}
+	// Asking for more than there is tells the program the size as well, when the data is an image whatever its size, as
+	// with PNG
+	asked_for_too_much := sz > available
 	if sz == 0 {
 		sz = available
 	}
 	sz = min(sz, max_to_read)
+	self.partial_read = available > sz || asked_for_too_much
 	// Reading more than there is only results in insufficient data, which the caller reports
 	buf := make([]byte, min(sz, available))
 	// The data is copied rather than used from a mapping as the program is free to truncate the file at any time
@@ -481,7 +486,7 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, transmission_t
 func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, transmission_type byte, payload string, max_to_read uint64) (may_remove, ok bool) {
 	if self.policy != nil && self.policy.ReadData != nil {
 		var data []byte
-		if data, may_remove, ok = self.policy.ReadData(transmission_type, payload, g.Data_offset, g.Data_sz, max_to_read); ok {
+		if data, may_remove, ok, self.partial_read = self.policy.ReadData(transmission_type, payload, g.Data_offset, g.Data_sz, max_to_read); ok {
 			sz := uint64(g.Data_sz)
 			if sz == 0 {
 				sz = uint64(len(data))
@@ -571,16 +576,16 @@ func (self *graphics_manager) load_image_data_from_file_payload(g *GraphicsComma
 
 // Read the data of an image from the file or shared memory object the same way as when it is transmitted to a screen
 // with this policy, for forwarding it to a terminal that cannot access the file. Nothing is removed. A size of zero
-// means everything up to max_to_read. may_remove is for use with ReadData.
-func (self *ImageFilePolicy) ReadImageData(transmission_type byte, fname string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok bool) {
+// means everything up to max_to_read. may_remove and partial are for use with ReadData.
+func (self *ImageFilePolicy) ReadImageData(transmission_type byte, fname string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok, partial bool) {
 	if len(fname) > max_image_filename_size {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	gm := graphics_manager{policy: self}
 	g := GraphicsCommand{Data_sz: size, Data_offset: offset}
 	may_remove, ok = gm.load_image_data_from_file(&g, transmission_type, fname, max_to_read)
 	if !ok {
-		return nil, may_remove, false
+		return nil, may_remove, false, false
 	}
-	return gm.currently_loading.buf, true, true
+	return gm.currently_loading.buf, true, true, gm.partial_read
 }

@@ -213,6 +213,17 @@ typedef struct {
     unsigned char medium;
 } RefusedImage;
 
+// Limits how often loading with the unverified transmission media, t=f, t=t and
+// t=s, can fail, so that programs cannot use them to search for files. Both
+// screens of a window share one, see charge_unverified_medium()
+typedef struct {
+    // The failures that count, one is forgotten every UNVERIFIED_FAILURE_INTERVAL
+    unsigned used;
+    monotonic_t refilled_at;
+    // Set once there were too many, until the user resets the terminal
+    bool blocked;
+} UnverifiedMediaLimit;
+
 typedef struct {
     id_type image_id;
     uint32_t frame_id;
@@ -290,6 +301,11 @@ typedef struct {
         // The last images that were refused, oldest first, to find out if the program tries to display them
         RefusedImage images[16];
         unsigned num_images;
+        // The last command read only a part of a file, or asked for more than it has
+        bool partial_read;
+        // What limit points to unless the limit of another manager is used, which is then kept alive by limit_owner
+        UnverifiedMediaLimit own_limit, *limit;
+        PyObject *limit_owner;
     } unverified;
     bool has_images_needing_animation, context_made_current_for_this_command;
     id_type window_id;
@@ -366,6 +382,9 @@ const char *grman_handle_command(GraphicsManager *self, const GraphicsCommand *g
 void grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty);
 bool grman_has_handle(const GraphicsManager *self, uint64_t handle);
 unsigned char grman_displayed_unverified_medium(const GraphicsManager *self);
+void grman_share_unverified_media_limit(GraphicsManager *self, GraphicsManager *other);
+bool grman_unverified_media_blocked(const GraphicsManager *self);
+void grman_block_unverified_media(GraphicsManager *self, bool blocked);
 void grman_put_cell_image(
     GraphicsManager *self,
     uint32_t row,

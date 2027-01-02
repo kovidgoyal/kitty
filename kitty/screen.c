@@ -199,6 +199,8 @@ new_screen_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
         }
         grman_set_window_id(self->main_grman, self->window_id);
         grman_set_window_id(self->alt_grman, self->window_id);
+        // so that switching screens gives programs nothing more
+        grman_share_unverified_media_limit(self->alt_grman, self->main_grman);
         self->alt_tabstops = self->main_tabstops + self->columns;
         self->tabstops = self->main_tabstops;
         init_tabstops(self->main_tabstops, self->columns);
@@ -4592,6 +4594,14 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
         file_cmd.original_medium = cmd->transmission_type;
         file_cmd.transmission_type = 0;
         cmd = &file_cmd;
+    } else if (cmd->handle_verb == 'x') {
+        // The daemon of a domain restoring that the unverified media are
+        // blocked. There is no command to unblock them, only the user can.
+        if (!grman_unverified_media_blocked(grman)) {
+            grman_block_unverified_media(grman, true);
+            CALLBACK("on_unverified_image_media_blocked", NULL);
+        }
+        return;
     } else if (cmd->handle_verb) {
         // the image of a handle can be on the screen that is not in use
         if (cmd->handle_verb != 'n' && cmd->handle_verb != 'u' && cmd->handle_verb != 'b' && !grman_has_handle(grman, cmd->image_handle))
@@ -4599,8 +4609,10 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
         grman_handle_private_command(grman, cmd, payload, &self->is_dirty);
         return;
     }
+    const bool was_blocked = grman_unverified_media_blocked(grman);
     const char *response = grman_handle_command(grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
     if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
+    if (!was_blocked && grman_unverified_media_blocked(grman)) CALLBACK("on_unverified_image_media_blocked", NULL);
     size_t sz;
     const char *data = grman_read_reply(grman, &sz);
     if (data != NULL) {
@@ -10048,6 +10060,19 @@ set_progress(Screen *self, PyObject *a) {
     Py_RETURN_NONE;
 }
 
+// Whether t=f, t=t and t=s are blocked as loading with them failed too often
+static PyObject *
+unverified_image_media_blocked(Screen *self, PyObject *a UNUSED) {
+    return Py_NewRef(grman_unverified_media_blocked(self->grman) ? Py_True : Py_False);
+}
+
+// Only for when the user resets the terminal, never for programs
+static PyObject *
+allow_unverified_image_media(Screen *self, PyObject *a UNUSED) {
+    grman_block_unverified_media(self->grman, false);
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 is_using_alternate_linebuf(Screen *self, PyObject *a UNUSED) {
     if (self->linebuf == self->alt_linebuf) Py_RETURN_TRUE;
@@ -12335,12 +12360,12 @@ static PyMethodDef methods[] = {
             MND(cursor_at_prompt, METH_NOARGS){"visual_line", (PyCFunction)pyvisual_line, METH_VARARGS, ""},
     MND(current_url_text, METH_NOARGS) MND(draw, METH_O) MND(apply_sgr, METH_O) MND(cursor_position, METH_VARARGS) MND(erase_last_command, METH_NOARGS)
         MND(set_window_char, METH_VARARGS) MND(set_progress, METH_VARARGS) MND(set_mode, METH_VARARGS) MND(reset_mode, METH_VARARGS) MND(reset, METH_VARARGS)
-            MND(reset_dirty, METH_NOARGS) MND(is_using_alternate_linebuf, METH_NOARGS) MND(is_main_linebuf, METH_NOARGS) MND(cursor_move, METH_VARARGS)
-                MND(erase_in_line, METH_VARARGS) MND(erase_in_display, METH_VARARGS) MND(clear_scrollback, METH_NOARGS)
-                    MND(scroll_until_cursor_prompt, METH_VARARGS) MND(hyperlinks_as_set, METH_NOARGS) MND(garbage_collect_hyperlink_pool, METH_NOARGS)
-                        MND(garbage_collect_text_cache, METH_NOARGS) MND(text_cache_count, METH_NOARGS) MND(hyperlink_for_id, METH_O)
-                            MND(reverse_scroll, METH_VARARGS) MND(scroll_prompt_to_bottom, METH_NOARGS) METHOD(current_char_width, METH_NOARGS)
-                                MND(insert_lines, METH_VARARGS)
+            MND(reset_dirty, METH_NOARGS) MND(is_using_alternate_linebuf, METH_NOARGS) MND(unverified_image_media_blocked, METH_NOARGS)
+                MND(allow_unverified_image_media, METH_NOARGS) MND(is_main_linebuf, METH_NOARGS) MND(cursor_move, METH_VARARGS) MND(erase_in_line, METH_VARARGS)
+                    MND(erase_in_display, METH_VARARGS) MND(clear_scrollback, METH_NOARGS) MND(scroll_until_cursor_prompt, METH_VARARGS)
+                        MND(hyperlinks_as_set, METH_NOARGS) MND(garbage_collect_hyperlink_pool, METH_NOARGS) MND(garbage_collect_text_cache, METH_NOARGS)
+                            MND(text_cache_count, METH_NOARGS) MND(hyperlink_for_id, METH_O) MND(reverse_scroll, METH_VARARGS)
+                                MND(scroll_prompt_to_bottom, METH_NOARGS) METHOD(current_char_width, METH_NOARGS) MND(insert_lines, METH_VARARGS)
                                     MND(delete_lines, METH_VARARGS){"insert_characters", (PyCFunction)py_insert_characters, METH_O, ""},
     MND(delete_characters, METH_VARARGS) MND(erase_characters, METH_VARARGS) MND(current_pointer_shape, METH_NOARGS) MND(change_pointer_shape, METH_VARARGS)
         MND(cursor_up, METH_VARARGS) MND(cursor_up1, METH_VARARGS) MND(cursor_down, METH_VARARGS) MND(cursor_down1, METH_VARARGS)

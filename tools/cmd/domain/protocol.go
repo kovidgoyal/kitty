@@ -392,7 +392,8 @@ type SignalArgs struct {
 }
 
 // For detach, reset-termios and kill. Detaching also works for windows attached to with ReadOnly. Killing the window hangs up its program, or forgets the
-// window if the program ended already.
+// window if the program ended already. reset-termios is sent when the user resets the terminal, so it also allows the t=f, t=t and t=s media of the graphics
+// protocol again, if they were blocked because loading with them failed too often. Programs must not be able to cause it.
 type WindowArgs struct {
 	Uid string `json:"uid"`
 }

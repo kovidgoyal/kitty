@@ -502,6 +502,10 @@ func (st *screen_test_state) run_op(op test_op) any {
 		s.Tab()
 	case "reset":
 		s.Reset()
+	case "unverified_image_media_blocked":
+		return s.UnverifiedImageMediaBlocked()
+	case "allow_unverified_image_media":
+		s.AllowUnverifiedImageMedia()
 	case "set_tab_stop":
 		s.SetTabStop()
 	case "clear_tab_stop":

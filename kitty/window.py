@@ -1148,6 +1148,7 @@ class Window:
         # and when the program using each medium was last looked up
         self.unverified_image_reports: set[tuple[str, str, str]] = set()
         self.unverified_image_checks: dict[str, float] = {}
+        self.unverified_image_media_block_reported = False
         self.last_cmd_exit_status = 0
         self.actions_on_close: list[Callable[['Window'], None]] = []
         # Like actions_on_close, but they only report on the window to whoever
@@ -1945,6 +1946,27 @@ class Window:
                 else _('{0}: used insecure image transfer (t={1}), see harden_graphics_protocol')
             )
             show_window_banner(self.os_window_id, self.tab_id, self.id, fmt.format(program, medium), UNVERIFIED_IMAGE_BANNER_DURATION)
+
+    @ignored_when_read_only
+    def on_unverified_image_media_blocked(self) -> None:
+        """Loading images with t=f, t=t or t=s failed so often that they are now blocked, as that is how a program searches for files"""
+        if self.unverified_image_media_block_reported:
+            return
+        self.unverified_image_media_block_reported = True
+        cmdline = self.child.foreground_cmdline
+        program = sanitize_cmdline_arg(os.path.basename(cmdline[0]) if cmdline else '')[:32] or _('A program')
+        log_error(
+            f'Too many images sent with the insecure t=f, t=t or t=s transmission media failed to load in window {self.id}, the last one from: {program}.'
+            ' These media are blocked in this window until the terminal is reset with the clear_terminal action,'
+            ' as such failures tell programs which files exist'
+        )
+        show_window_banner(
+            self.os_window_id,
+            self.tab_id,
+            self.id,
+            _('{}: too many failed image transfers, file transfer of images is blocked until you reset the terminal').format(program),
+            UNVERIFIED_IMAGE_BANNER_DURATION,
+        )
 
     def clear_progress_if_needed(self, timer_id: int | None = None) -> None:
         # Clear stuck or completed progress
@@ -3314,6 +3336,9 @@ class Window:
         self.screen.cursor.x = self.screen.cursor.y = 0
         if reset:
             self.screen.reset()
+            # Only the user gets here, the escape codes of programs that reset the terminal do not
+            self.screen.allow_unverified_image_media()
+            self.unverified_image_media_block_reported = False
             self.child.reset_termios_state()
         else:
             self.screen.erase_in_display(3 if scrollback else 2, False)

@@ -268,7 +268,10 @@ Detailed list of changes
 
 - Add :opt:`harden_graphics_protocol` to block, or warn about, programs sending
   images using files and shared memory without proving they can access them,
-  which allows them to query file existence
+  which allows them to query file existence. Even without it, programs can no
+  longer use this to search for files: after ten failures to load images this
+  way, with one forgotten every thirty seconds, these transmission media stop
+  working in that window until the user resets the terminal (:iss:`11272`)
 
 - Fix command execution via malicious directory names in the ssh kitten and
   malicious file names in zsh completion (:pull:`11215`)

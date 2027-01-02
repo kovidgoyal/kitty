@@ -30,7 +30,7 @@ func TestVerifiedSharedMemoryTransmission(t *testing.T) {
 		}
 		var policy vt.ImageFilePolicy
 		name := utils.IfElse(verified, byte('S'), byte('s'))
-		if actual, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
+		if actual, _, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
 			t.Fatalf("The payload was not accepted: %s", payload)
 		}
 	}
@@ -55,7 +55,7 @@ func TestTemporaryFileTransmission(t *testing.T) {
 		}
 		var policy vt.ImageFilePolicy
 		name := utils.IfElse(verified, byte('T'), byte('t'))
-		if actual, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
+		if actual, _, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
 			t.Fatalf("The payload was not accepted: %s", payload)
 		}
 	}
@@ -73,7 +73,7 @@ func TestVerifiedFileTransmission(t *testing.T) {
 	}
 	// the terminal must accept the metadata
 	var policy vt.ImageFilePolicy
-	if data, _, _ := policy.ReadImageData('F', string(payload), 0, 0, 100); string(data) != "abc" {
+	if data, _, _, _ := policy.ReadImageData('F', string(payload), 0, 0, 100); string(data) != "abc" {
 		t.Fatalf("The payload was not accepted: %s", payload)
 	}
 	for _, x := range []struct {

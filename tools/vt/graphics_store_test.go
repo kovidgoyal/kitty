@@ -146,8 +146,8 @@ func TestImageDataStorage(t *testing.T) {
 	raw := bytes.Repeat([]byte{1, 2, 3, 4}, width*height)
 	compressed := zlib_compressed(t, raw)
 	file_data := png_data
-	s.ImageFilePolicy.ReadData = func(byte, string, uint32, uint32, uint64) ([]byte, bool, bool) {
-		return bytes.Clone(file_data), true, true
+	s.ImageFilePolicy.ReadData = func(byte, string, uint32, uint32, uint64) ([]byte, bool, bool, bool) {
+		return bytes.Clone(file_data), true, true, false
 	}
 	p := new_test_parser(s)
 	gm := s.grman

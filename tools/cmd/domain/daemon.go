@@ -522,7 +522,12 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.remote_control_response)
 	case "reset-termios":
 		return with_args(r, func(args *WindowArgs) (any, error) {
-			return c.with_attached_window(args.Uid, func(w *window) error { return w.reset_termios() })
+			return c.with_attached_window(args.Uid, func(w *window) error {
+				// Sent when the user resets the terminal, which is also what
+				// allows the unverified media of the graphics protocol again
+				w.screen.AllowUnverifiedImageMedia()
+				return w.reset_termios()
+			})
 		})
 	case "signal-key":
 		return with_args(r, func(args *SignalKeyArgs) (any, error) {

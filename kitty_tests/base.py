@@ -232,9 +232,13 @@ class Callbacks:
         self.num_of_resize_events = 0
         self.da1 = []
         self.unverified_media = ''
+        self.unverified_media_blocks = 0
 
     def on_unverified_image_medium(self, medium: str) -> None:
         self.unverified_media += medium
+
+    def on_unverified_image_media_blocked(self) -> None:
+        self.unverified_media_blocks += 1
 
     def on_bell(self) -> None:
         self.bell_count += 1

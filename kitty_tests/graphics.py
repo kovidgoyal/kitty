@@ -105,6 +105,8 @@ def load_helpers(self):
     def pl(payload, **kw):
         kw.setdefault('i', 1)
         cmd = ','.join(f'{k}={v}' for k, v in kw.items())
+        # these are tests of loading, which fails too often for the unverified media
+        s.allow_unverified_image_media()
         res = send_command(s, cmd, payload)
         return parse_response(res)
 
@@ -304,6 +306,38 @@ class TestGraphics(BaseTest):
         self.ae(report('warn-and-block', (0, 'f', viewer), read_only=True), ([], []))
         banners, log = report('warn-and-block', *((later, 'f', [str(i)]) for i in range(100)))
         self.ae(len(log), 16)
+
+    def test_unverified_image_media_limit(self):
+        # The limit is tested in graphics_tests.json, this is telling the user and the user resetting the terminal
+        from kitty.window import Window
+
+        s = self.create_screen()
+        query = '\x1b_Ga=q,i=1,t=f,f=24,s=1,v=1;{}\x1b\\'.format(standard_b64encode(b'/nonexistent/image').decode()).encode()
+        parse_bytes(s, query * 9)
+        self.ae((s.callbacks.unverified_media_blocks, s.unverified_image_media_blocked()), (0, False))
+        parse_bytes(s, query * 9)
+        self.ae((s.callbacks.unverified_media_blocks, s.unverified_image_media_blocked()), (1, True))
+
+        banners, log, resets = [], [], []
+        child = SimpleNamespace(is_read_only=False, foreground_cmdline=['/usr/bin/view\x1ber\n', 'x'], reset_termios_state=lambda: resets.append(1))
+        w = SimpleNamespace(id=1, tab_id=2, os_window_id=3, screen=s, child=child, unverified_image_media_block_reported=False)
+        with patch('kitty.window.show_window_banner', lambda *a: banners.append(a[3])), patch('kitty.window.log_error', log.append):
+            Window.on_unverified_image_media_blocked(w)
+            Window.on_unverified_image_media_blocked(w)
+            self.ae(([len(x.splitlines()) for x in banners + log], banners[0].partition(':')[0]), ([1, 1], 'viewer'))
+            Window.clear_screen(w, reset=True)
+            self.ae((s.unverified_image_media_blocked(), resets), (False, [1]))
+            # reported again the next time
+            Window.on_unverified_image_media_blocked(w)
+            self.ae(len(banners), 2)
+            child.is_read_only = True
+            w.unverified_image_media_block_reported = False
+            Window.on_unverified_image_media_blocked(w)
+            self.ae(len(banners), 2)
+        # clearing without resetting does not unblock
+        parse_bytes(s, query * 10)
+        Window.clear_screen(w)
+        self.assertTrue(s.unverified_image_media_blocked())
 
     def test_shared_data(self):
         self.run_shared_tests('graphics_tests.json')

@@ -27,7 +27,7 @@ var (
 	short_image_file_timeout = time.Second
 	program_file_timeout     = 5 * time.Second
 
-	read_image_data = func(policy *vt.ImageFilePolicy, f *image_file) (data []byte, may_remove, ok bool) {
+	read_image_data = func(policy *vt.ImageFilePolicy, f *image_file) (data []byte, may_remove, ok, partial bool) {
 		return policy.ReadImageData(f.transmission_type, f.name, f.offset, f.size, f.max_to_read)
 	}
 	use_program_file = check_program_files
@@ -99,7 +99,9 @@ type image_file struct {
 
 	data           []byte
 	may_remove, ok bool
-	errors         []string
+	// The file has more data after what was read, or less than size
+	partial bool
+	errors  []string
 	// The drive the file is on does not respond
 	is_stuck bool
 	// The data now belongs to the screen
@@ -181,11 +183,11 @@ func (w *window) read_image_file(f *image_file, give_up func(time.Duration) bool
 	result, ok := call_unless_stuck(&w.stuck, 1, give_up, func() (ans image_file) {
 		// nothing guarded by a mutex can be used here
 		policy := vt.ImageFilePolicy{LogError: func(msg string) { ans.errors = append(ans.errors, msg) }}
-		ans.data, ans.may_remove, ans.ok = read_image_data(&policy, &request)
+		ans.data, ans.may_remove, ans.ok, ans.partial = read_image_data(&policy, &request)
 		return
 	})
 	if ok {
-		f.data, f.may_remove, f.ok, f.errors = result.data, result.may_remove, result.ok, result.errors
+		f.data, f.may_remove, f.ok, f.partial, f.errors = result.data, result.may_remove, result.ok, result.partial, result.errors
 	} else {
 		f.is_stuck = true
 		f.errors = []string{fmt.Sprintf("Gave up on reading the image file: %s as the drive it is on does not respond", f.name)}
@@ -196,7 +198,7 @@ func (w *window) read_image_file(f *image_file, give_up func(time.Duration) bool
 // held, so that only this window has to wait for a drive that does not respond.
 func (w *window) read_image_files(data []byte) (ans []*image_file) {
 	ans = w.image_files_in_output.find(data)
-	if len(ans) > 0 && w.requires_verified_images() {
+	if len(ans) > 0 && w.refuses_unverified_images() {
 		ans = slices.DeleteFunc(ans, func(f *image_file) bool { return vt.IsUnverifiedMedium(f.transmission_type) })
 	}
 	for _, f := range ans {
@@ -210,10 +212,13 @@ func (w *window) read_image_files(data []byte) (ans []*image_file) {
 	return
 }
 
-func (w *window) requires_verified_images() bool {
+// Whether the files of t=f, t=t and t=s are not to be read, because the user
+// blocks these media or because loading with them failed too often, see
+// vt.Screen.UnverifiedImageMediaBlocked()
+func (w *window) refuses_unverified_images() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.screen.ImageFilePolicy.RequireVerified
+	return w.screen.ImageFilePolicy.RequireVerified || w.screen.UnverifiedImageMediaBlocked()
 }
 
 func (w *window) is_ending_io() bool {
@@ -230,15 +235,23 @@ func (w *window) image_data_for_client(transmission_type byte, name string, offs
 	if w.screen.ImageFilePolicy.RequireVerified && vt.IsUnverifiedMedium(transmission_type) {
 		return nil, false // the client refuses it as well, and tells the user
 	}
+	if w.screen.UnverifiedImageMediaBlocked() && vt.IsUnverifiedMedium(transmission_type) {
+		// The screen fails to load it without using the file. Without data the
+		// client fails as well, with the same error, even if it is one that
+		// does not count failures or was attached after they happened.
+		return nil, false
+	}
 	f := w.find_image_file(transmission_type, name, offset, size, max_to_read)
 	return f.data[:min(uint64(len(f.data)), max_to_read)], f.ok
 }
 
 // For the screen, which can keep and change the data. Must be called with the mutex held
-func (w *window) image_data_for_screen(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok bool) {
+func (w *window) image_data_for_screen(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok, partial bool) {
 	f := w.find_image_file(transmission_type, name, offset, size, max_to_read)
+	// what was read for a command that wanted more can be more than this one wants
+	partial = f.partial || uint64(len(f.data)) > max_to_read
 	data, f.data, f.is_used = f.data[:min(uint64(len(f.data)), max_to_read)], nil, true
-	return data, f.may_remove, f.ok
+	return data, f.may_remove, f.ok, partial
 }
 
 func (w *window) find_image_file(transmission_type byte, name string, offset, size uint32, max_to_read uint64) *image_file {

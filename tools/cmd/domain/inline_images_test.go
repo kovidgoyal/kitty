@@ -466,6 +466,40 @@ func TestDomainBlockedImages(t *testing.T) {
 	}
 }
 
+// Once loading with the unverified media failed too often the daemon gives clients no data of their files, until the
+// user resets the terminal
+//
+//kitty:race
+func TestDomainUnverifiedImageLimit(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect(func(h *HelloArgs) { h.InlineImages = true })
+	image := filepath.Join(t.TempDir(), "image")
+	if err := os.WriteFile(image, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uid, conn := c.run(`stty raw -echo; q() { printf '\033_Ga=q,i=1,f=24,s=1,v=1,t=f;%s\033\\' "$1"; }; q "$IMAGE"; `+
+		`i=0; while [ $i -lt 10 ]; do q "$MISSING"; i=$((i+1)); done; echo zero; read x; q "$IMAGE"; echo one; read x; q "$IMAGE"; echo two; read x`,
+		func(a *NewWindowArgs) {
+			a.Env = append(a.Env, "IMAGE="+base64.StdEncoding.EncodeToString([]byte(image)), "MISSING="+base64.StdEncoding.EncodeToString([]byte("/nonexistent/image")))
+		})
+	const keys = "a=q,i=1,f=24,s=1,v=1,t=f,m=0"
+	with_data, without_data := file_command(keys, "abc"), file_command(keys, "")
+	if got := without_handles(read_until(t, conn, "zero")); !strings.HasPrefix(got, with_data) || strings.Count(got, without_data) != 10 {
+		t.Fatalf("Unexpected output: %#v", got)
+	}
+	write(t, conn, "\n")
+	if got := without_handles(read_until(t, conn, "one")); !strings.Contains(got, without_data) || strings.Contains(got, with_data) {
+		t.Fatalf("The file was used after too many failures: %#v", got)
+	}
+	if err := c.Request("reset-termios", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	write(t, conn, "\n")
+	if got := without_handles(read_until(t, conn, "two")); !strings.Contains(got, with_data) {
+		t.Fatalf("The file was not used after the user reset the terminal: %#v", got)
+	}
+}
+
 // A client that does not say whether to block unverified images wants them blocked, even if an earlier one did not
 func TestBlockingOfUnverifiedImages(t *testing.T) {
 	s, err := vt.NewScreen(10, 2, 0)

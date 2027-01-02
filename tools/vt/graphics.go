@@ -189,6 +189,10 @@ type graphics_manager struct {
 	is_dirty bool
 	// The policy for reading files, owned by the Screen
 	policy *ImageFilePolicy
+	// Limits the failures to load with the unverified media, the two managers of a Screen share one
+	unverified_limit *unverified_media_limit
+	// The last command was refused because of ImageFilePolicy.RequireVerified, and read only a part of a file
+	unverified_refused, partial_read bool
 	// The token a=r commands must have to read the data of images, see set_read_token()
 	read_token []byte
 	// The escape codes of the reply to the last command, when it read image data, see handle_read_command()
@@ -199,7 +203,7 @@ type graphics_manager struct {
 
 // A graphics manager that asks policy which files it may read
 func new_graphics_manager(policy *ImageFilePolicy) *graphics_manager {
-	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), uncompressed: make(map[image_and_frame]time.Time), changes: make(map[image_and_frame]*frame_change), changed_images: make(map[uint64]time.Time), images_by_client_id: make(map[uint32]*graphics_image), policy: policy}
+	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), uncompressed: make(map[image_and_frame]time.Time), changes: make(map[image_and_frame]*frame_change), changed_images: make(map[uint64]time.Time), images_by_client_id: make(map[uint32]*graphics_image), policy: policy, unverified_limit: &unverified_media_limit{}}
 }
 
 // The images the manager has

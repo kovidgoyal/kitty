@@ -731,6 +731,7 @@ func (self *graphics_manager) handle_query_during_load(g *GraphicsCommand, paylo
 	// the image being loaded has no data yet, it must not be removed
 	loading_image := load.loading_for.image_id
 	image := self.handle_add_command(g, payload, 0, true, loading_image)
+	self.unverified_medium_used(unverified_medium(g))
 	ret := self.finish_command_response(&response, image != nil)
 	self.free_load_data()
 	self.currently_loading = load
@@ -743,6 +744,7 @@ func (self *graphics_manager) handle_query_during_load(g *GraphicsCommand, paylo
 func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte, c *Cursor, cell cell_pixel_size) (ret string, is_dirty bool) {
 	self.command_response = ""
 	self.is_dirty = false
+	self.unverified_refused, self.partial_read = false, false
 	if g.Handle_verb == 'F' {
 		// More of the data of a file, which must not become part of anything
 		// else, for example, when the command that started it failed
@@ -791,7 +793,13 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		if is_query && self.currently_loading.loading_for.image_id != 0 && self.currently_loading.start_command.Action != 'q' {
 			return self.handle_query_during_load(g, payload, q_iid), self.is_dirty
 		}
+		// only the first chunk of a transmission has the medium
+		load_medium := unverified_medium(g)
+		if (g.Transmission_type == 0 || g.Transmission_type == 'd') && g.Handle_verb != 'f' && self.currently_loading.loading_for.image_id != 0 {
+			load_medium = unverified_medium(&self.currently_loading.start_command)
+		}
 		image := self.handle_add_command(g, payload, iid, is_query, 0)
+		self.unverified_medium_used(load_medium)
 		ld := &self.currently_loading
 		// the image of a query is needed until all its chunks arrive
 		is_loading := ld.loading_for.image_id != 0
@@ -855,7 +863,13 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 				ag.Id = self.currently_loading.start_command.Id
 				ag.Image_number = self.currently_loading.start_command.Image_number
 			}
+			// only the first chunk of a transmission has the medium
+			medium := unverified_medium(&ag)
+			if (ag.Transmission_type == 0 || ag.Transmission_type == 'd') && ag.Handle_verb != 'f' && self.currently_loading.loading_for.image_id == img.internal_id {
+				medium = unverified_medium(&self.currently_loading.start_command)
+			}
 			img = self.handle_animation_frame_load_command(&ag, img, payload)
+			self.unverified_medium_used(medium)
 			if self.currently_loading.loading_for.image_id == 0 {
 				self.free_load_data()
 			}

@@ -148,6 +148,8 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	ans.alt_linebuf = NewLineBuf(columns, lines, tc)
 	ans.linebuf = ans.main_linebuf
 	ans.main_grman, ans.alt_grman = new_graphics_manager(&ans.ImageFilePolicy), new_graphics_manager(&ans.ImageFilePolicy)
+	// so that switching screens gives programs nothing more
+	ans.alt_grman.unverified_limit = ans.main_grman.unverified_limit
 	ans.grman = ans.main_grman
 	ans.main_tabstops, ans.alt_tabstops = make([]bool, columns), make([]bool, columns)
 	ans.tabstops = ans.main_tabstops

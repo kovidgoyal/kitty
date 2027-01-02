@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
@@ -77,6 +78,65 @@ func unverified_medium(g *GraphicsCommand) byte {
 		return 0
 	}
 	return medium
+}
+
+// Whether loading with an unverified medium succeeds tells the program that a file exists and how large it is at least,
+// for files it cannot read itself. Programs that display images rarely fail to load them, while one searching for files
+// fails most of the time. So only unverified_failure_burst failures are allowed, of which one is forgotten every
+// unverified_failure_interval. Once they are used up these media are blocked for both screens, see load_image_data(),
+// until the user resets the terminal. Successes do not count, as a program can have as many as it likes with a file it
+// knows of. Matches UnverifiedMediaLimit in graphics.h
+type unverified_media_limit struct {
+	used        uint
+	refilled_at time.Time
+	blocked     bool
+}
+
+const (
+	unverified_failure_burst    = 10
+	unverified_failure_interval = 30 * time.Second
+)
+
+// A variable so that tests can change it
+var unverified_limit_now = time.Now
+
+// Matches charge_unverified_medium()
+func (l *unverified_media_limit) charge() {
+	if l.blocked {
+		return
+	}
+	now := unverified_limit_now()
+	var forgotten int64
+	if l.used > 0 {
+		forgotten = int64(now.Sub(l.refilled_at) / unverified_failure_interval)
+	}
+	if forgotten >= int64(l.used) {
+		l.used, l.refilled_at = 0, now
+	} else if forgotten > 0 {
+		l.used -= uint(forgotten)
+		l.refilled_at = l.refilled_at.Add(time.Duration(forgotten) * unverified_failure_interval)
+	}
+	if l.used++; l.used >= unverified_failure_burst {
+		l.blocked = true
+	}
+}
+
+// Called after a command loaded data with an unverified medium, or failed to, before its response is finished. A
+// transmission that is to be continued has not failed. Matches unverified_medium_used()
+func (self *graphics_manager) unverified_medium_used(medium byte) {
+	switch {
+	case medium == 0:
+	case self.command_response != "":
+		// one that was refused because of RequireVerified says nothing about the file
+		if !self.unverified_refused {
+			self.unverified_limit.charge()
+		}
+	case medium == 'f' && self.partial_read:
+		// The file is larger or smaller than what was asked for, which is how a program finds out the size of a file: every size up
+		// to the actual one succeeds. Programs that display images read all of the file. Not for shared memory, whose
+		// size can be rounded up, nor temporary files, which are removed.
+		self.unverified_limit.charge()
+	}
 }
 
 func (self *graphics_manager) requires_verified() bool {
@@ -228,7 +288,15 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 	if medium := unverified_medium(g); medium != 0 && self.requires_verified() {
 		// Refused without looking at the payload, so this tells the program nothing about the file and nothing is
 		// opened or removed
+		self.unverified_refused = true
 		return self.abort_load("EPERM", "The transmission medium t=%c is disabled, use t=%c", medium, medium-'a'+'A')
+	} else if medium != 0 && self.unverified_limit.blocked {
+		// Also without using the payload or the data. The errors are those of a file that does not exist, so that the
+		// responses say nothing.
+		if is_file_transmission(transmission_type) && len(payload) > max_image_filename_size {
+			return self.abort_load("EINVAL", "Filename too long")
+		}
+		return self.abort_load(image_file_error_code, "%s", image_file_error_msg)
 	}
 	switch transmission_type {
 	case 'd': // direct

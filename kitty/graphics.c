@@ -118,6 +118,7 @@ grman_alloc(bool for_paused_rendering) {
     }
     vt_init(&self->images_by_internal_id);
     vt_init(&self->images_by_client_id);
+    self->unverified.limit = &self->unverified.own_limit;
     static uint32_t cache_namespace_counter = 0;
     self->cache_namespace = ++cache_namespace_counter;
     if (!for_paused_rendering) {
@@ -238,6 +239,7 @@ dealloc(GraphicsManager *self) {
     free(self->render_data.item);
     free(self->read_reply.buf);
     Py_CLEAR(self->disk_cache);
+    Py_CLEAR(self->unverified.limit_owner);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
@@ -600,8 +602,12 @@ read_img_file(GraphicsManager *self, int fd, size_t sz, off_t offset, size_t max
 #endif
     if (must_be_regular && !S_ISREG(s.st_mode)) FABRT("The image file with fd: %d is not a regular file", fd);
     const size_t available = offset < s.st_size ? (size_t)(s.st_size - offset) : 0;
+    // Asking for more than there is tells the program the size as well, when
+    // the data is an image whatever its size, as with PNG
+    const bool asked_for_too_much = sz > available;
     if (!sz) sz = available;
     if (sz > max_to_read) sz = max_to_read;
+    self->unverified.partial_read = available > sz || asked_for_too_much;
     free(ld->buf);
     // Note that for files the data is copied rather than mmap()ed as the
     // client is free to truncate the file at any time, which would cause
@@ -1286,6 +1292,12 @@ load_image_data(
         // as programs use queries to find out what is supported.
         self->unverified.refused = medium;
         ABRT("EPERM", "The transmission medium t=%c is disabled, use t=%c", medium, medium - 'a' + 'A');
+    }
+    if (medium && self->unverified.limit->blocked) {
+        // Also without using the payload or the data. The errors are those of
+        // a file that does not exist, so that the responses say nothing.
+        if (is_file_transmission(transmission_type) && g->payload_sz > 2048) ABRT("EINVAL", "Filename too long");
+        ABRT(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
     }
     switch (transmission_type) {
         case 'd': // direct
@@ -4171,6 +4183,70 @@ remember_refused_image(GraphicsManager *self, uint32_t client_id, uint32_t clien
 #undef u
 }
 
+// Whether loading with an unverified medium succeeds tells the program that a
+// file exists and how large it is at least, for files it cannot read itself.
+// Programs that display images rarely fail to load them, while one searching
+// for files fails most of the time. So only UNVERIFIED_FAILURE_BURST failures
+// are allowed, of which one is forgotten every UNVERIFIED_FAILURE_INTERVAL.
+// Once they are used up these media are blocked for both screens of the window,
+// see load_image_data(), until the user resets the terminal. Successes do not
+// count, as a program can have as many as it likes with a file it knows of.
+#define UNVERIFIED_FAILURE_BURST 10u
+#define UNVERIFIED_FAILURE_INTERVAL s_to_monotonic_t(30ll)
+
+static void
+charge_unverified_medium(GraphicsManager *self) {
+    UnverifiedMediaLimit *l = self->unverified.limit;
+    if (l->blocked) return;
+    const monotonic_t now = monotonic();
+    const monotonic_t forgotten = l->used ? (now - l->refilled_at) / UNVERIFIED_FAILURE_INTERVAL : 0;
+    if (forgotten >= (monotonic_t)l->used) {
+        l->used = 0;
+        l->refilled_at = now;
+    } else if (forgotten > 0) {
+        l->used -= (unsigned)forgotten;
+        l->refilled_at += forgotten * UNVERIFIED_FAILURE_INTERVAL;
+    }
+    if (++l->used >= UNVERIFIED_FAILURE_BURST) l->blocked = true;
+}
+
+// Called after a command loaded data with an unverified medium, or failed to,
+// before its response is finished. A transmission that is to be continued has
+// not failed.
+static void
+unverified_medium_used(GraphicsManager *self, const unsigned char medium) {
+    if (!medium) return;
+    if (command_response[0]) {
+        // one that was refused because of harden_graphics_protocol says nothing about the file
+        if (!self->unverified.refused) charge_unverified_medium(self);
+    } else if (medium == 'f' && self->unverified.partial_read) {
+        // The file is larger or smaller than what was asked for, which is how
+        // a program finds out the size of a file: every size up to the actual
+        // one succeeds. Programs that display images read all of the file. Not for
+        // shared memory, whose size can be rounded up, nor temporary files,
+        // which are removed.
+        charge_unverified_medium(self);
+    }
+}
+
+// Use the limit of other, which the two screens of a window share
+void
+grman_share_unverified_media_limit(GraphicsManager *self, GraphicsManager *other) {
+    Py_XSETREF(self->unverified.limit_owner, Py_NewRef((PyObject *)other));
+    self->unverified.limit = other->unverified.limit;
+}
+
+bool
+grman_unverified_media_blocked(const GraphicsManager *self) {
+    return self->unverified.limit->blocked;
+}
+
+// Unblocking is only for the user, it also forgets the failures so far
+void
+grman_block_unverified_media(GraphicsManager *self, bool blocked) {
+    *self->unverified.limit = (UnverifiedMediaLimit){.blocked = blocked};
+}
+
 // The unverified medium of the image that the last command displayed, or tried
 // to and was refused, zero if there is none
 unsigned char
@@ -4195,6 +4271,7 @@ handle_query_during_load(GraphicsManager *self, const GraphicsCommand *g, const 
     // the image being loaded has no data yet, it must not be removed
     const id_type loading_image = load.loading_for.image_id;
     Image *image = handle_add_command(self, g, payload, is_dirty, 0, true, loading_image);
+    unverified_medium_used(self, unverified_medium(g));
     const char *ret = finish_command_response(&response, image != NULL);
     free_load_data(&self->currently_loading);
     self->currently_loading = load;
@@ -4209,6 +4286,7 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
     self->context_made_current_for_this_command = false;
     self->unverified.refused = 0;
     self->unverified.displayed = 0;
+    self->unverified.partial_read = false;
 
     if (g->handle_verb == 'F') {
         // More of the data of a file, which must not become part of anything
@@ -4259,7 +4337,12 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 ret = handle_query_during_load(self, g, payload, is_dirty, q_iid);
                 break;
             }
+            // only the first chunk of a transmission has the medium
+            const bool continues_load =
+                (!g->transmission_type || g->transmission_type == 'd') && g->handle_verb != 'f' && self->currently_loading.loading_for.image_id;
+            const unsigned char load_medium = unverified_medium(continues_load ? &self->currently_loading.start_command : g);
             Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query, 0);
+            unverified_medium_used(self, load_medium);
             if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
             // the image of a query is needed until all its chunks arrive
             const bool is_loading = self->currently_loading.loading_for.image_id != 0;
@@ -4311,6 +4394,7 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                     const unsigned char medium = unverified_medium(is_next_chunk ? &self->currently_loading.start_command : &ag);
                     Image *const animated_image = img;
                     img = handle_animation_frame_load_command(self, &ag, img, payload, is_dirty);
+                    unverified_medium_used(self, medium);
                     if (medium && (img || self->unverified.refused)) {
                         if (vt_size(&animated_image->refs_by_internal_id)) self->unverified.displayed = medium;
                         else animated_image->unverified_medium = medium;

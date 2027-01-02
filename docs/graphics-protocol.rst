@@ -508,6 +508,22 @@ its image. kitty answers with ``EBADF:Failed to read image file`` for all of
 these and writes the actual reason to its log, which only the local user can
 see.
 
+Even so, whether loading succeeds at all tells a program using the ``t=f``,
+``t=t`` and ``t=s`` media that a file exists and is at least as large as the
+image, which lets it search the file system, one name at a time. Such a program
+fails to load most of the time, which programs that display images rarely do.
+Terminal emulators should therefore limit how often loading with these media
+may fail, and once the limit is exceeded, stop using them, without opening or
+removing anything, responding with the same error as for a file that does not
+exist, so that the responses say nothing about files anymore. Loading with
+``t=f`` should also count as a failure when the file has more data than was
+read, or less than the ``S`` key asked for, as a program can find out the size
+of a file that way. The limit must apply to all the screens of a
+window and must only be lifted by the user, never by an escape code. kitty
+allows ten failures, forgetting one of them every thirty seconds, and the media
+work again when the user resets the terminal with the :ac:`clear_terminal`
+action.
+
 Terminal emulators may refuse to use the ``t=f``, ``t=t`` and ``t=s`` media
 altogether, as they do not need proof that the program can access the data. If
 they do so without examining the payload, they can use a different error

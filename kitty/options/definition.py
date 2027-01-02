@@ -3447,6 +3447,18 @@ allow programs running on hostile remote hosts to fingerprint your system, probi
 existence of filenames and their sizes. These methods have been superseded by newer ones
 that prevent this fingerprinting, but it will take some time until programs in
 the wild can be updated to use the new methods.
+
+Note that this attack is largely mitigated even when the legacy methods are
+allowed. Probing for files means failing to load most of them, which programs that
+display images rarely do. So kitty allows only ten such failures in a window, one
+of which is forgotten every thirty seconds. After that the legacy methods stop
+working in that window, without telling the program, and a message is shown at
+the top of the window. They work again when you reset the terminal with the
+:ac:`clear_terminal` action, for example, via :sc:`reset_terminal`. Programs
+cannot do that. A hostile program can thus still check for a few files whose
+names it has to guess, but can no longer search the file system. Set this option
+to block the legacy methods altogether.
+
 The possible values are:
 
 :code:`no`

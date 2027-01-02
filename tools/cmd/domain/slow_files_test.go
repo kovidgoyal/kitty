@@ -67,7 +67,7 @@ func with_hung_drive(t *testing.T, timeout time.Duration) (d *test_daemon, start
 	released := make(chan bool)
 	release = sync.OnceFunc(func() { close(released) })
 	orig := read_image_data
-	set_for_test(t, &read_image_data, func(policy *vt.ImageFilePolicy, f *image_file) ([]byte, bool, bool) {
+	set_for_test(t, &read_image_data, func(policy *vt.ImageFilePolicy, f *image_file) ([]byte, bool, bool, bool) {
 		if f.name == hung_image {
 			started <- true
 			<-released
@@ -198,5 +198,19 @@ func TestDomainLogFile(t *testing.T) {
 		}
 	}) {
 		t.Fatal("The log of another daemon was removed")
+	}
+}
+
+// What was read for a command that wanted more of the file is only a part of it for one that wants less
+func TestImageDataForScreenIsPartial(t *testing.T) {
+	for _, x := range []struct {
+		max_to_read uint64
+		partial     bool
+	}{{4, true}, {6, false}, {100, false}} {
+		w := &window{image_files: []*image_file{{transmission_type: 'f', name: "x", max_to_read: 100, data: []byte("abcdef"), ok: true}}}
+		data, _, ok, partial := w.image_data_for_screen('f', "x", 0, 0, x.max_to_read)
+		if want := "abcdef"[:min(6, x.max_to_read)]; string(data) != want || !ok || partial != x.partial {
+			t.Errorf("max_to_read: %d got: %q %v %v", x.max_to_read, data, ok, partial)
+		}
 	}
 }

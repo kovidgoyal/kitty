@@ -499,19 +499,19 @@ func TestReadImageData(t *testing.T) {
 		{filepath.Dir(path), 0, 0, 100, "", false},
 		{strings.Repeat("x", max_image_filename_size+1), 0, 0, 100, "", false},
 	} {
-		data, _, ok := policy.ReadImageData('f', x.path, x.offset, x.size, x.max)
+		data, _, ok, _ := policy.ReadImageData('f', x.path, x.offset, x.size, x.max)
 		if string(data) != x.want || ok != x.ok {
 			t.Fatalf("Unexpected result for %+v: %#v %v", x, string(data), ok)
 		}
 	}
 	// verified files, as read by domains for clients that cannot access them
 	for wrong, want := range map[string]string{"ok": "0123456789", "ctime": "", "system_id": ""} {
-		if data, _, _ := policy.ReadImageData('F', with_file_metadata(t, path, wrong), 0, 0, 100); string(data) != want {
+		if data, _, _, _ := policy.ReadImageData('F', with_file_metadata(t, path, wrong), 0, 0, 100); string(data) != want {
 			t.Fatalf("Unexpected data with the metadata %s: %#v", wrong, string(data))
 		}
 	}
 	policy.OkToReadPath = func(string) bool { return false }
-	if _, _, ok := policy.ReadImageData('f', path, 0, 0, 100); ok {
+	if _, _, ok, _ := policy.ReadImageData('f', path, 0, 0, 100); ok {
 		t.Fatal("Read a file that is not allowed")
 	}
 }
@@ -522,11 +522,11 @@ func TestImageFilePolicyReadData(t *testing.T) {
 	var deleted []string
 	var opened, ok bool
 	st.s.ImageFilePolicy = ImageFilePolicy{
-		ReadData: func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool, bool) {
+		ReadData: func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool, bool, bool) {
 			if transmission_type != 't' || name != "/tty-graphics-protocol" || offset != 0 || size != 0 || max_to_read != uint64(len(data)) {
 				t.Errorf("Unexpected arguments: %c %s %d %d %d", transmission_type, name, offset, size, max_to_read)
 			}
-			return bytes.Clone(data), opened, ok
+			return bytes.Clone(data), opened, ok, false
 		},
 		DeleteTempFile: func(p string) { deleted = append(deleted, p) },
 	}

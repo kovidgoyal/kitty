@@ -1385,6 +1385,12 @@ class Screen:
     def is_using_alternate_linebuf(self) -> bool:
         pass
 
+    def unverified_image_media_blocked(self) -> bool:
+        pass
+
+    def allow_unverified_image_media(self) -> None:
+        pass
+
     def is_main_linebuf(self) -> bool:
         pass
 
