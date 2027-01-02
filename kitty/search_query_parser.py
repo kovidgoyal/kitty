@@ -140,9 +140,11 @@ def replacements() -> tuple[tuple[str, str], ...]:
 
 
 class NoLocation(ParseException):
-    def __init__(self, tt: str):
+    def __init__(self, tt: str, is_quoted: bool = False):
         a, sep, b = tt.partition(':')
-        if sep == ':':
+        if is_quoted:
+            super().__init__(f'No location specified before "{tt}". To use quotes, quote the entire value, for example: env:"NAME=some value"')
+        elif sep == ':':
             super().__init__(f'{a} is not a recognized location in {tt}')
         else:
             super().__init__(f'No location specified before {tt}')
@@ -251,7 +253,7 @@ class Parser:
             assert tt is not None
             if self.allow_no_location:
                 return TokenNode('all', tt)
-            raise NoLocation(tt)
+            raise NoLocation(tt, is_quoted=True)
 
         tt = self.token(advance=True)
         assert tt is not None

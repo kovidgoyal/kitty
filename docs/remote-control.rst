@@ -355,6 +355,11 @@ examples::
     title:bash and env:USER=kovid
     not id:1
     (id:2 or id:3) and title:something
+    env:"MY_VAR=some value"
+
+When quoting a query, the quotes must surround all of it, immediately after the
+colon. So use :code:`env:"MY_VAR=some value"`, not :code:`env:MY_VAR="some value"`,
+which is an error. Quoted words are never treated as Boolean operators.
 
 .. include:: generated/matching.rst
 
