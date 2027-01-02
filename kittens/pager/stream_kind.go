@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kovidgoyal/kitty/tools/archive"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"golang.org/x/sys/unix"
 )
@@ -28,6 +29,9 @@ type read_ahead struct {
 	data []byte
 	// Whether it is all the data of the stream
 	complete bool
+	// Whether the stream is the data of a file, such as one in an archive,
+	// which is shown as that file would be, and all of which comes without delay
+	is_file bool
 }
 
 // How long to wait for more of what is text, but can be the start of the signature of an image
@@ -138,7 +142,20 @@ func (self *read_ahead) kind_of_stream(f *os.File, handling file_handling) (kind
 		more, _ = self.take(f, buf)
 	}
 	deadline := time.Now().Add(signature_timeout)
-	format, is_text, is_partial := image_format_of(self.data)
+	for more && self.is_file && len(self.data) < sniff_size {
+		more, _ = self.take(f, buf)
+	}
+	var format string
+	var is_text, is_partial bool
+	var unpacked_as file_kind
+	look := func() {
+		if format, is_text, is_partial = image_format_of(self.data); format == "" && !is_partial {
+			var t archive.Type
+			t, is_partial = archive.DetectStart(self.data, !more)
+			unpacked_as = handling.kind_of_archive(t)
+		}
+	}
+	look()
 	for more && is_partial {
 		if !is_binary(self.data) {
 			wait := time.Until(deadline)
@@ -152,18 +169,22 @@ func (self *read_ahead) kind_of_stream(f *os.File, handling file_handling) (kind
 			}
 		}
 		more, _ = self.take(f, buf)
-		format, is_text, is_partial = image_format_of(self.data)
+		look()
 	}
 	if format != "" {
 		return handling.kind_of_image(format, is_text), utils.IfElse(is_text, kind_text, handling.binary)
 	}
-	if is_binary_stream_data(self.data[:min(len(self.data), sniff_size)]) {
+	if unpacked_as != kind_unknown {
+		return unpacked_as, handling.binary
+	}
+	is_binary_data := utils.IfElse(self.is_file, is_binary_file_data, is_binary_stream_data)
+	if is_binary_data(self.data[:min(len(self.data), sniff_size)]) {
 		return handling.binary, handling.binary
 	}
 	return kind_text, kind_text
 }
 
-// Read all of the stream, which is a picture. What was read is kept if that fails.
+// Read all of the stream, which is a picture or an archive. What was read is kept if that fails.
 func (self *read_ahead) read_all(f *os.File) error {
 	buf := make([]byte, read_size)
 	for more := !self.complete; more; {
@@ -201,7 +222,7 @@ func (self *input_options) detect_kind(f *os.File) {
 		self.kind, self.fallback_kind = kind_of_file(f, self.handling)
 		self.decompress_svgz(f)
 	default:
-		self.ahead = &read_ahead{}
+		self.ahead = &read_ahead{is_file: self.is_file}
 		self.kind, self.fallback_kind = self.ahead.kind_of_stream(f, self.handling)
 		self.decompress_svgz(f)
 	}

@@ -21,20 +21,38 @@ var _ = fmt.Print
 // document.go. The search is the same in all of them, it searches the one
 // shown, and can go on to the next file, with alt+n, or the * of less.
 
-// The files given, and their documents, nil for those not shown yet, and the
-// one shown, see show_file()
+// A file that can be shown
+type shown_file struct {
+	// Its path, or the name of what is not a file that can be read again:
+	// an archive that is STDIN, or a file in an archive
+	path string
+	// nil if it was not shown yet
+	doc *document
+	// The file in an archive that it is, if it is one, see archive.go
+	entry *archive_entry
+	// Whether it is STDIN
+	is_stdin bool
+}
+
+// The files given, and those opened later, and the one shown, see show_file()
 type file_list struct {
-	paths   []string
-	docs    []*document
+	files   []*shown_file
 	current int
+}
+
+// The index of the file with the path, -1 if there is none
+func (self *file_list) index_of_path(path string) int {
+	return slices.IndexFunc(self.files, func(f *shown_file) bool { return f.path == path && f.entry == nil && !f.is_stdin })
 }
 
 // Show the files, the first one is the document shown
 func (self *app) set_files(paths []string) {
-	self.files.paths = paths
-	self.files.docs = make([]*document, len(paths))
+	self.files.files = make([]*shown_file, len(paths))
+	for i, p := range paths {
+		self.files.files[i] = &shown_file{path: p}
+	}
 	if len(paths) > 0 {
-		self.files.docs[0] = self.document
+		self.files.files[0].doc = self.document
 	}
 }
 
@@ -56,7 +74,7 @@ func (self *app) show_file(i int) error {
 // When reloading, keep the old document until the file can be opened again.
 func (self *app) show_file_at(i int, reload bool) error {
 	fl := &self.files
-	if i < 0 || i >= len(fl.paths) {
+	if i < 0 || i >= len(fl.files) {
 		return nil
 	}
 	if self.filter != nil {
@@ -65,16 +83,24 @@ func (self *app) show_file_at(i int, reload bool) error {
 			return err
 		}
 	}
-	path := fl.paths[i]
+	file := fl.files[i]
+	path := file.path
 	name := path
-	if d := fl.docs[i]; d != nil {
+	if d := file.doc; d != nil {
 		if !reload {
 			fl.current = i
 			return self.show_document(d)
 		}
 		name = d.name // preserve --title
 	}
-	f, err := os.Open(path)
+	opts := self.file_opts.input
+	var f *os.File
+	var err error
+	if file.entry == nil {
+		f, err = os.Open(path)
+	} else {
+		f, err = file.entry.read(&opts)
+	}
 	if err != nil {
 		self.message = err.Error()
 		return nil
@@ -88,15 +114,19 @@ func (self *app) show_file_at(i int, reload bool) error {
 	// only kitty gives the pager images, of the scrollback, which is STDIN
 	src.SetTerminalImages(false)
 	d := self.new_document(src, name)
-	d.input_path = path
-	fl.docs[i], fl.current = d, i
+	if file.entry == nil {
+		d.input_path = path
+	} else {
+		// the language is detected from the name of the file in the archive
+		path = file.entry.name
+	}
+	file.doc, fl.current = d, i
 	if err = self.show_document(d); err != nil {
 		f.Close()
 		return err
 	}
-	opts := self.file_opts.input
 	if self.file_opts.highlight && !opts.follow {
-		opts.highlight = &highlight_spec{path: path, syntax: self.file_opts.syntax}
+		opts.highlight = &highlight_spec{path: path, syntax: self.file_opts.syntax, is_named: file.entry != nil}
 	}
 	self.start_reading(f, opts)
 	return nil
@@ -105,12 +135,12 @@ func (self *app) show_file_at(i int, reload bool) error {
 // Show the file that is n after the one shown, before it if negative
 func (self *app) next_file(n int) error {
 	fl := &self.files
-	if len(fl.paths) < 2 {
+	if len(fl.files) < 2 {
 		self.message = "There is only one file"
 		return nil
 	}
 	i := fl.current + n
-	if i < 0 || i >= len(fl.paths) {
+	if i < 0 || i >= len(fl.files) {
 		self.message = utils.IfElse(n > 0, "No next file", "No previous file")
 		return nil
 	}
@@ -133,46 +163,50 @@ func (self *app) edit_file(path string) error {
 			self.message = "No file to read again"
 			return nil
 		}
-		if len(fl.paths) == 0 {
+		if len(fl.files) == 0 {
 			self.set_files([]string{d.input_path})
 		}
 		return self.show_file_at(fl.current, true)
 	}
 	// there is no shell to expand it, as for :write
 	path = utils.Expanduser(path)
-	if i := slices.Index(fl.paths, path); i > -1 {
+	if i := fl.index_of_path(path); i > -1 {
 		return self.show_file(i)
 	}
+	return self.add_file(&shown_file{path: path})
+}
+
+// Add the file after the one shown, and show it. It is not added if it could not be read.
+func (self *app) add_file(f *shown_file) error {
+	fl := &self.files
 	at := fl.current + 1
-	if len(fl.paths) == 0 {
+	if len(fl.files) == 0 {
 		// the input was STDIN, which is not a file that can be shown again
 		at = 0
 	}
-	fl.paths = slices.Insert(fl.paths, at, path)
-	fl.docs = slices.Insert(fl.docs, at, nil)
+	fl.files = slices.Insert(fl.files, at, f)
 	if err := self.show_file(at); err != nil {
 		return err
 	}
-	if fl.docs[at] == nil {
+	if f.doc == nil {
 		// it could not be read, which the message tells of
-		fl.paths = slices.Delete(fl.paths, at, at+1)
-		fl.docs = slices.Delete(fl.docs, at, at+1)
+		fl.files = slices.Delete(fl.files, at, at+1)
 	}
 	return nil
 }
 
 // A description of the files, for the status line, with the one shown in brackets
 func (self *app) files_text() string {
-	parts := make([]string, len(self.files.paths))
-	for i, p := range self.files.paths {
-		parts[i] = utils.IfElse(i == self.files.current, "["+p+"]", p)
+	parts := make([]string, len(self.files.files))
+	for i, f := range self.files.files {
+		parts[i] = utils.IfElse(i == self.files.current, "["+f.path+"]", f.path)
 	}
 	return strings.Join(parts, " ")
 }
 
 // Which file of the files is shown, for the status line, empty if there is only one
 func (self *app) file_status() string {
-	if n := len(self.files.paths); n > 1 {
+	if n := len(self.files.files); n > 1 {
 		return fmt.Sprintf("(file %d of %d)", self.files.current+1, n)
 	}
 	return ""
@@ -183,7 +217,7 @@ func (self *app) file_status() string {
 // are no more in the file shown, as alt+n does in less
 func (self *app) next_match_in_files(reverse bool, count int) error {
 	spans := self.search_spans
-	self.search_spans = len(self.files.paths) > 1
+	self.search_spans = len(self.files.files) > 1
 	defer func() { self.search_spans = spans }()
 	return self.next_match(reverse, count)
 }
@@ -194,7 +228,7 @@ func (self *app) jump_to_next_file(j *pending_jump) error {
 	self.jump = nil
 	s := self.search.Load()
 	i := self.files.current + utils.IfElse(j.forward, 1, -1)
-	if i < 0 || i >= len(self.files.paths) {
+	if i < 0 || i >= len(self.files.files) {
 		self.message = "Pattern not found: " + s.Query
 		return nil
 	}

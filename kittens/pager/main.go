@@ -89,6 +89,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
 	// it is checked when the config is loaded, see load_config()
 	in_opts.handling, _ = parse_show_as(conf.Show_as)
+	in_opts.handling.other_volumes = disabled&feature_examine == 0
 	if syntax == "" && disabled&feature_lessopen == 0 {
 		// SVG images are text when the language to highlight text in is given
 		in_opts.handling.rsvg_convert = find_rsvg_convert()
@@ -119,8 +120,11 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// only text that is read once is highlighted, and not the text of a
 	// screen, which has wrap markers, nor STDIN, unless its language is given,
 	// see highlight.go
-	if opts.Syntax != "never" && (len(args) > 0 || syntax != "") && !opts.Follow && opts.Role == "pager" && !opts.WrapMarkers {
+	if opts.Syntax != "never" && !opts.Follow && opts.Role == "pager" && !opts.WrapMarkers {
+		// also for the files opened later, such as those in an archive that is STDIN
 		app.file_opts.highlight, app.file_opts.syntax = true, syntax
+	}
+	if app.file_opts.highlight && (len(args) > 0 || syntax != "") {
 		// the path is used to detect the language, which is given for STDIN
 		path := "STDIN"
 		if len(args) > 0 {
@@ -132,12 +136,20 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	quit_if_fits := opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2
 	if quit_if_fits {
 		// otherwise it is detected by start_reading()
-		in_opts.detect_kind(input_file)
+		input_file = in_opts.unpack(input_file)
+		if in_opts.listing != nil {
+			src.SetPrivateLinks()
+		}
 		// shared by fits_in_window() and the reading of the rest of the input
 		in_opts.decoders = new_input_decoders(in_opts)
 	}
 	if quit_if_fits && in_opts.kind != kind_picture {
-		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
+		fits, err := fits_in_window(input_file, src, in_opts)
+		if fits && err == nil && (in_opts.unpack_err != nil || in_opts.producer_error() != nil) {
+			// it is shown with the error
+			fits = false
+		}
+		if err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps
 				// its lines, and its tabs are kept

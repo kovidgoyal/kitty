@@ -186,7 +186,7 @@ func TestSVGZAsText(t *testing.T) {
 		{"as hex", "svg:hex", "x", z, "", true, true},
 		{"corrupt", "", "", z[:len(z)-6], "", true, true},
 		{"corrupt with rsvg-convert", "", "x", z[:len(z)-6], "", true, true},
-		{"other gzip", "", "x", gzipped(t, "text"), "", true, true},
+		{"other gzip", "", "x", gzipped(t, "text"), "text", true, false},
 	} {
 		for _, is_stream := range []bool{false, true} {
 			h, err := parse_show_as(c.show_as)

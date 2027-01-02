@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	_ "github.com/kovidgoyal/imaging" // the decoders of images
+	"github.com/kovidgoyal/kitty/tools/archive"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -31,9 +32,13 @@ const (
 	kind_picture
 	// A hex dump, see hex_dump.go
 	kind_hex
+	// A listing of the files in an archive, see archive.go
+	kind_archive
+	// Whatever its data is when decompressed, see archive.go
+	kind_compressed
 )
 
-// The names of the kinds in the show_as option
+// The names of the kinds in the show_as option, for formats other than archive and compressed
 var file_kind_names = map[string]file_kind{"image": kind_picture, "hex": kind_hex, "text": kind_text}
 
 // The image formats that can be shown, by their names in the show_as option
@@ -48,6 +53,10 @@ type file_handling struct {
 	images  file_kind
 	// The kind for other binary files
 	binary file_kind
+	// The kinds for archives, and for other compressed files
+	archive, compressed file_kind
+	// Whether the other files of a RAR archive that is split into many can be read
+	other_volumes bool
 	// The path to the program that renders SVG images, empty to show them as text, see svg.go
 	rsvg_convert string
 }
@@ -67,12 +76,22 @@ func (self file_handling) kind_of_image(format string, is_text bool) file_kind {
 
 // Parse the value of the show_as option, what it does not have is as by default
 func parse_show_as(text string) (ans file_handling, err error) {
-	ans = file_handling{formats: map[string]file_kind{}, images: kind_picture, binary: kind_hex}
+	ans = file_handling{formats: map[string]file_kind{}, images: kind_picture, binary: kind_hex, archive: kind_archive, compressed: kind_compressed}
 	for _, item := range strings.Fields(strings.ToLower(text)) {
 		name, how, _ := strings.Cut(item, ":")
 		kind, ok := file_kind_names[how]
+		switch name {
+		case "archive":
+			if how == "list" {
+				kind, ok = kind_archive, true
+			}
+		case "compressed":
+			if how == "text" {
+				kind = kind_compressed
+			}
+		}
 		if !ok {
-			return ans, fmt.Errorf("The show_as option has %#v, which is not a format followed by :image, :hex or :text", item)
+			return ans, fmt.Errorf("The show_as option has %#v, which is not a format followed by :image, :hex or :text, or archive:list", item)
 		}
 		switch format := image_format_names[name]; {
 		case name == "*":
@@ -82,14 +101,34 @@ func parse_show_as(text string) (ans file_handling, err error) {
 				return ans, fmt.Errorf("The show_as option cannot show binary files as images")
 			}
 			ans.binary = kind
+		case name == "archive" || name == "compressed":
+			if kind == kind_picture {
+				return ans, fmt.Errorf("The show_as option cannot show %s files as images", name)
+			}
+			if name == "archive" {
+				ans.archive = kind
+			} else {
+				ans.compressed = kind
+			}
 		case format != "":
 			ans.formats[format] = kind
 		default:
-			return ans, fmt.Errorf("The show_as option has an unknown format: %#v, known formats are: *, binary, %s",
+			return ans, fmt.Errorf("The show_as option has an unknown format: %#v, known formats are: *, archive, binary, compressed, %s",
 				name, strings.Join(slices.Sorted(maps.Keys(image_format_names)), ", "))
 		}
 	}
 	return ans, nil
+}
+
+// What to show a file of the type as, kind_unknown if it is neither an archive nor compressed
+func (self file_handling) kind_of_archive(t archive.Type) file_kind {
+	switch {
+	case t.Container != archive.NoContainer:
+		return self.archive
+	case t.Compression != archive.Uncompressed:
+		return self.compressed
+	}
+	return kind_unknown
 }
 
 // How much of a file is looked at to tell if it is text
@@ -172,6 +211,9 @@ func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind)
 	}
 	if (is_gzip(head) || !is_binary_file_data(head)) && is_svg(head) {
 		return handling.kind_of_image(svg_format, true), kind_text
+	}
+	if kind := handling.kind_of_archive(archive.Detect(r, r.Size())); kind != kind_unknown {
+		return kind, handling.binary
 	}
 	if is_binary_file_data(head) {
 		return handling.binary, handling.binary

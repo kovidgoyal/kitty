@@ -222,6 +222,10 @@ func (self *app) write_saved(s *pending_save) (err error) {
 		_, err = f.Write(p.file)
 		return err
 	}
+	if self.src.PrivateLinks() {
+		_, err = self.src.WriteTo(f)
+		return err
+	}
 	generation, size, _ := self.src.State()
 	for offset := int64(0); offset < size; {
 		data := self.src.DataAt(generation, offset, chunk_size)

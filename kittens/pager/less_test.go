@@ -1592,15 +1592,15 @@ func TestFiles(t *testing.T) {
 		t.Fatalf("the message is %q", a.message)
 	}
 	command("e " + filepath.Join(dir, "missing"))
-	if !strings.Contains(a.message, "no such file") || a.name != p3 || len(a.files.paths) != 4 {
-		t.Fatalf("the message is %q, the files: %q", a.message, a.files.paths)
+	if !strings.Contains(a.message, "no such file") || a.name != p3 || len(a.files.files) != 4 {
+		t.Fatalf("the message is %q, the files: %q", a.message, a.files_text())
 	}
 	// A failed :edit keeps the current document so it can be read again.
 	if err := os.Remove(p3); err != nil {
 		t.Fatal(err)
 	}
 	command("e")
-	if !strings.Contains(a.message, "no such file") || a.files.docs[a.files.current] != a.document {
+	if !strings.Contains(a.message, "no such file") || a.files.files[a.files.current].doc != a.document {
 		t.Fatalf("failed to keep the current document after :edit: %q", a.message)
 	}
 	check(p3, "dee\n", 0)

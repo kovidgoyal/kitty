@@ -201,6 +201,10 @@ Detailed list of changes
   SVG and SVGZ images are shown using :program:`rsvg-convert`, if it is installed,
   otherwise as text, highlighted as XML
 
+- pager kitten: Show :ref:`archives <pager_archives>`, such as zip, RAR and tar
+  files, as a list of the files in them, which can be opened in the pager, and
+  show other compressed files decompressed
+
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster
 

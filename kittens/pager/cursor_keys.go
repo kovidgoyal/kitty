@@ -156,6 +156,10 @@ func (self *app) cursor_action(name, args string, ev *loop.KeyEvent) (err error)
 				vs.yanking = true
 				return nil
 			}
+			if self.listing_link_at_cursor() {
+				self.take_count()
+				return self.open_at_cursor(ev.Serial)
+			}
 			return vertical(func() error { vs.y++; return nil })
 		}
 		started := vs.started_selecting

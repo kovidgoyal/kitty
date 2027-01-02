@@ -25,6 +25,8 @@ type highlight_spec struct {
 	// The name, alias or file extension of the language of the text, empty
 	// to detect it, when the text is highlighted only if it is source code
 	syntax string
+	// Whether path is that of the input even if it is a stream, as for a file in an archive
+	is_named bool
 }
 
 // The text of a document that is highlighted, before it was, with the
@@ -193,9 +195,9 @@ func (self *app) rehighlight_all() {
 	if self.filter != nil {
 		docs = append(docs, self.filter.base)
 	}
-	for _, d := range self.files.docs {
-		if d != nil && !slices.Contains(docs, d) {
-			docs = append(docs, d)
+	for _, f := range self.files.files {
+		if f.doc != nil && !slices.Contains(docs, f.doc) {
+			docs = append(docs, f.doc)
 		}
 	}
 	for _, d := range docs {

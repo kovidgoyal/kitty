@@ -85,6 +85,14 @@ type input_options struct {
 	// What was read of the input to detect its kind, if it is not a regular
 	// file, nil for nothing, see stream_kind.go
 	ahead *read_ahead
+	// Whether the input is a stream of the data of a file, see read_ahead
+	is_file bool
+	// What writes the input, if it is unpacked from an archive or compressed
+	// file, and the error that kept it from being unpacked, if any, see archive.go
+	producers  []*producer
+	unpack_err error
+	// The listing the input is, if it is one of an archive
+	listing *archive_listing
 	// The offset in its file at which reading the input starts, for a hex dump
 	offset int64
 	// Called with the offset in f where reading it stopped, if f is a regular

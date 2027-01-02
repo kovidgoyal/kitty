@@ -86,8 +86,8 @@ func TestSecureMode(t *testing.T) {
 	command("e")
 	command("sus")
 	command("st")
-	if len(a.files.paths) != 2 {
-		t.Fatalf("the files are: %v", a.files.paths)
+	if len(a.files.files) != 2 {
+		t.Fatalf("the files are: %v", a.files_text())
 	}
 	// they are disabled without the keys that type them too
 	if err := a.run_shell_command("echo hello", nil); err != nil {

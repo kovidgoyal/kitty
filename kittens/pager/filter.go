@@ -247,6 +247,9 @@ func (self *app) start_filter(pattern string) error {
 		old.Cancel()
 	}
 	d := self.new_document(NewSource(), base.name)
+	if base.src.PrivateLinks() {
+		d.src.SetPrivateLinks()
+	}
 	d.filter, f.doc = f, d
 	go f.run(base.input_done.Load, d.src, func() { self.on_input_changed(d) }, func(err error) { self.input_finished(d, err) })
 	return self.show_document(d)

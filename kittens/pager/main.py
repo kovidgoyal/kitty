@@ -145,7 +145,7 @@ with :option:`--override <kitty +kitten pager --override>`, such as with
 
 opt(
     'show_as',
-    '*:image binary:hex',
+    '*:image binary:hex archive:list compressed:text',
     long_text="""
 What to show image files, and other :ref:`binary files <pager_binary_files>`, as.
 A space separated list of the name of a format, followed by a colon and one of
@@ -153,7 +153,10 @@ A space separated list of the name of a format, followed by a colon and one of
 :code:`png`, :code:`jpeg`, :code:`gif`, :code:`webp`, :code:`jxl`, :code:`tiff`,
 :code:`bmp`, :code:`pbm`, :code:`pgm`, :code:`ppm`, :code:`pam` and :code:`svg`. :code:`*` is
 all image formats that are not in the list, and :code:`binary` all binary files
-that are not images, which cannot be shown as :code:`image`. What is not in the
+that are not images, which cannot be shown as :code:`image`. :code:`archive` is
+all :ref:`archives <pager_archives>`, for which :code:`list` shows the files in
+them, and :code:`compressed` all other compressed files, for which :code:`text`
+shows what they are when decompressed. What is not in the
 list is shown as it is by default. For example, to show GIF files as hex dumps
 and other binary files as text::
 
@@ -650,11 +653,12 @@ map(
 map('Select lines with the keyboard', 'start_line_selection --allow-fallback=shifted,ascii shift+v start_visual_selection line')
 map('Open a hyperlink with the keyboard', 'hyperlink_hints --allow-fallback=shifted,ascii o hyperlink_hints')
 map(
-    'Go back to the previous man page',
+    'Go back to the previous man page, or the archive a file is in',
     'man_back --allow-fallback=shifted,ascii ctrl+t man_back',
     long_text="""
 Go back to the man page shown before the one opened last, from a reference to
-it, see :ref:`pager_man`.
+it, see :ref:`pager_man`, or from a file in an archive to the list of the files
+in the archive, see :ref:`pager_archives`.
 """,
 )
 map(
@@ -740,7 +744,7 @@ map('Cursor mode: move down', 'cursor_down --mode=cursor --allow-fallback=shifte
 map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii k cursor_move up')
 map('Cursor mode: move up', 'cursor_up --mode=cursor up cursor_move up')
 map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii ctrl+p cursor_move up')
-map('Cursor mode: copy the selection, or move down', 'cursor_copy_or_down --mode=cursor enter cursor_copy_or_down')
+map('Cursor mode: copy the selection, open the file of an archive, or move down', 'cursor_copy_or_down --mode=cursor enter cursor_copy_or_down')
 map('Cursor mode: move to the next word', 'cursor_next_word --mode=cursor --allow-fallback=shifted,ascii w cursor_word next')
 map(
     'Cursor mode: move to the next word, of WORDs, separated by blanks',

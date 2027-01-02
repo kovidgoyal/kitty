@@ -344,7 +344,7 @@ func (self *app) search_typed(text string, forward, keep bool, count int) error 
 
 // Go to the first match of the search, see search_typed()
 func (self *app) jump_to_first_match(m search_modifiers, forward bool, count int) error {
-	self.search_spans = m.in_files && len(self.files.paths) > 1
+	self.search_spans = m.in_files && len(self.files.files) > 1
 	if m.from_start {
 		self.remember_position()
 		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward, in_files: self.search_spans, skip: count - 1}

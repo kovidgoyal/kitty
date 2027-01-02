@@ -84,7 +84,7 @@ func init() {
 		{"Next", 1, "", "Show the previous file", func(self *app, _ string) error { return self.next_file(-1) }},
 		{"previous", 4, "", "The same as Next", func(self *app, _ string) error { return self.next_file(-1) }},
 		{"first", 3, "", "Show the first file", func(self *app, _ string) error { return self.show_file(0) }},
-		{"last", 2, "", "Show the last file", func(self *app, _ string) error { return self.show_file(len(self.files.paths) - 1) }},
+		{"last", 2, "", "Show the last file", func(self *app, _ string) error { return self.show_file(len(self.files.files) - 1) }},
 		{"edit", 1, "path", "Show the file, after the file shown, or read the file shown again, without a path", func(self *app, arg string) error {
 			return self.edit_file(arg)
 		}},

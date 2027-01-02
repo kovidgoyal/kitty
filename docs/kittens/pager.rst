@@ -42,6 +42,9 @@ Some of its features:
   :ref:`images <pager_image_files>`, playing animations, and SVG, if :program:`rsvg-convert` is installed, in terminals that support the
   :doc:`graphics protocol </graphics-protocol>`
 
+* Show the files in :ref:`archives <pager_archives>`, such as zip and tar files,
+  and open them by clicking them, and show compressed files decompressed
+
 * Show other binary files as :ref:`hex dumps <pager_binary_files>`
 
 * Highlight the syntax of source code files, of :file:`kitty.conf` and the
@@ -126,6 +129,39 @@ Use :opt:`kitten-pager.show_as` to
 show some, or all, image formats as hex dumps or text instead.
 
 
+.. _pager_archives:
+
+Archives and compressed files
+---------------------------------
+
+.. versionadded:: 1.0.0
+
+An archive is shown as a list of the files in it, as in :program:`vim`. Click a
+file to open it, or press :kbd:`o` and then its label, or press :kbd:`Enter`, or
+:kbd:`K`, on it in :ref:`cursor mode <pager_cursor_mode>`. It is opened as the
+file after the archive, so :code:`:n` and :code:`:N`, see :ref:`pager_commands`,
+go to it and back, as does :kbd:`ctrl+t`, which goes back to the archive from any of its
+files. Files in archives are shown as any other file is, highlighted, as images, as
+hex dumps, or, if they are archives themselves, as a list::
+
+    kitten pager source.tar.gz
+    curl -L https://example.com/some.zip | kitten pager
+
+Zip, RAR and tar archives are supported, tar archives also when they are compressed with
+:program:`gzip`, :program:`bzip2`, :program:`xz` or :program:`zstd`. They are
+detected from their data, not their names, so files such as :file:`.docx`,
+:file:`.jar` and :file:`.epub`, which are zip archives, are shown as lists too.
+Nothing is extracted to disk. To get to a file in a compressed tar archive, all that is before it
+must be decompressed, which can take a while for large :program:`xz` and
+:program:`bzip2` ones. Encrypted files cannot be opened. An archive that is piped
+to the pager is shown once all of it is read.
+
+Other files compressed with these programs, such as :file:`some.log.gz`, are
+shown decompressed. No more than 1 GiB is unpacked from a file.
+
+Use :opt:`kitten-pager.show_as` to show archives or compressed files as hex dumps instead.
+
+
 .. _pager_binary_files:
 
 Binary files
@@ -133,7 +169,7 @@ Binary files
 
 .. versionadded:: 1.0.0
 
-A file that is neither text nor an image is shown as a hex dump, in the format
+A file that is neither text, an image nor an :ref:`archive <pager_archives>` is shown as a hex dump, in the format
 of :code:`hexdump -C`: the offset of each row of bytes, the bytes, and the
 ASCII characters they are. A dump is text, so it can be searched, such as for
 :code:`7f 45`, copied and saved. Text that continues in the next row is not found by
@@ -192,6 +228,7 @@ Keys                                        Action
 :kbd:`o`                                    Move the cursor to the other end of the selection
 :kbd:`iw` :kbd:`aw` :kbd:`iW` :kbd:`aW`     Select the word of the cursor, or with the blanks next to it, or the WORD
 :kbd:`y`                                    Copy the selection to the clipboard
+:kbd:`Enter`                                Copy the selection, or open the file of an :ref:`archive <pager_archives>` at the cursor, or move down
 :kbd:`yy` :kbd:`Y`                          Copy the line of the cursor to the clipboard
 :kbd:`y` and a move                         Copy the text the move goes over, such as :kbd:`yw`, :kbd:`y$` or :kbd:`yiw`
 :kbd:`Esc`                                  Stop selecting, or leave cursor mode

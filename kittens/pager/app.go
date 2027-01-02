@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -231,6 +232,8 @@ type document struct {
 	input_path   string
 	input_opts   input_options
 	input_offset atomic.Int64
+	// The listing the text is, if it is one of an archive, see archive.go
+	listing atomic.Pointer[archive_listing]
 	// Whether the input is shown as a hex dump, set before it is read
 	hex_dumped atomic.Bool
 	// Whether the input is a picture that is still read or rendered, of which nothing is shown until that is done
@@ -307,7 +310,7 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 	if unread_part(f) != nil {
 		opts.detect_kind(f)
 	}
-	if h := opts.highlight; h != nil && h.syntax == "" {
+	if h := opts.highlight; h != nil && h.syntax == "" && !h.is_named {
 		// the language of a pipe or other stream, which has no name to
 		// detect it from, is detected only if it is given
 		if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
@@ -317,14 +320,21 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
 	go func() {
-		opts.detect_kind(f)
+		f := opts.unpack(f)
+		if opts.unpack_err != nil {
+			d.background_error.Store(&opts.unpack_err)
+		}
+		if opts.listing != nil {
+			d.listing.Store(opts.listing)
+			d.src.SetPrivateLinks()
+		}
 		if opts.decoders == nil {
 			opts.decoders = new_input_decoders(opts)
 		}
 		if opts.kind == kind_picture {
 			if self.read_picture_input(f, d, opts) {
 				self.on_input_changed(d)
-				self.input_finished(d, f.Close())
+				self.input_finished(d, errors.Join(f.Close(), opts.producer_error()))
 				return
 			}
 			opts.kind = opts.kind_without_picture()
@@ -333,6 +343,9 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 		}
 		d.hex_dumped.Store(opts.kind == kind_hex)
 		err := read_input(f, d.src, opts, func() { self.on_input_changed(d) })
+		if err == nil {
+			err = opts.producer_error()
+		}
 		self.input_finished(d, err)
 		if err == nil && opts.highlight != nil && opts.kind == kind_text {
 			// the text is shown as it is until it is highlighted

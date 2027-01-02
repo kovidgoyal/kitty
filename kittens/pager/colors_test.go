@@ -129,7 +129,7 @@ func TestRehighlight(t *testing.T) {
 	}
 	// the other file is highlighted again too, though it is not shown
 	command("n")
-	other := a.files.docs[1]
+	other := a.files.files[1].doc
 	wait_until(t, a, "the other file is highlighted", func() bool {
 		h := other.highlighted.Load()
 		return h != nil && h.styled

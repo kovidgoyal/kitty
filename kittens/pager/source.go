@@ -236,6 +236,8 @@ type Source struct {
 	terminal_images bool
 	// The picture shown instead of text, if any, see picture.go
 	picture *picture
+	// See SetPrivateLinks()
+	private_links bool
 }
 
 // Whether the images that the input places without transmitting them are
@@ -646,6 +648,21 @@ func (self *Source) DataAt(generation uint64, offset int64, limit int) []byte {
 	return c[start:end]
 }
 
+// The hyperlinks in the data are only for the pager itself, see archive.go,
+// so they are left out of what is written
+func (self *Source) SetPrivateLinks() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.private_links = true
+}
+
+// Whether the hyperlinks in the data are only for the pager
+func (self *Source) PrivateLinks() bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.private_links
+}
+
 // Write all of the data to w
 func (self *Source) WriteTo(w io.Writer) (n int64, err error) {
 	self.lock.Lock()
@@ -655,6 +672,15 @@ func (self *Source) WriteTo(w io.Writer) (n int64, err error) {
 
 // Write the data up to the end, an offset, to w
 func (self *Source) write_to(w io.Writer, end int64) (n int64, err error) {
+	if self.private_links {
+		// a link can be cut by the end of a chunk
+		var b bytes.Buffer
+		for _, c := range self.chunks {
+			b.Write(c[:min(int64(len(c)), max(0, end-int64(b.Len())))])
+		}
+		m, err := w.Write(without_entry_links(b.Bytes()))
+		return int64(m), err
+	}
 	for _, c := range self.chunks {
 		if n >= end {
 			break

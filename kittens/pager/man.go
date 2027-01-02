@@ -259,8 +259,12 @@ func (self *app) show_man_document(d *document) error {
 }
 
 // Go back to the page shown before the one opened last, or with a count, that
-// many pages, as far as there are pages to go back to
+// many pages, as far as there are pages to go back to, or from a file in an
+// archive to its listing, see archive.go
 func (self *app) man_back(count int) error {
+	if done, err := self.back_to_archive(count); done || err != nil {
+		return err
+	}
 	n := len(self.man.back)
 	if n == 0 {
 		self.message = "No page to go back to"
