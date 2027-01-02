@@ -162,7 +162,11 @@ func text_to_lines(text string) []string {
 	return lines
 }
 
-func sanitize(text string) string { return utils.ReplaceControlCodes(text, conf.Replace_tab_by, "\n") }
+// sanitize replaces control codes, and the bidirectional controls that can
+// make code look like it does something other than what it does
+func sanitize(text string) string {
+	return utils.ReplaceBidiControls(utils.ReplaceControlCodes(text, conf.Replace_tab_by, "\n"))
+}
 
 func lines_for_path(path string) ([]string, error) {
 	return lines_cache.GetOrCreate(path, func(path string) ([]string, error) {

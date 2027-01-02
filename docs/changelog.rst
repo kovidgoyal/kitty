@@ -216,6 +216,9 @@ Detailed list of changes
 - choose-files kitten: Limit the memory and time used to preview maliciously
   crafted archives
 
+- diff kitten: Replace bidirectional control characters, which can be used to
+  make changes to code look harmless
+
 - Kittens: Replace bidirectional control characters when showing file names and
   other untrusted text, so that they cannot be used to make names look like other names
 
