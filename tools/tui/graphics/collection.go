@@ -75,6 +75,7 @@ type ImageCollection struct {
 	detection_file_id, detection_shm_id                   uint32
 	detection_verified_file_id, detection_verified_shm_id uint32
 	temp_file_map                                         map[uint32]*temp_resource
+	transmitted_image_ids                                 []uint32
 	running_in_tmux                                       bool
 	zstd                                                  ZstdSupport
 
@@ -251,17 +252,12 @@ func (self *ImageCollection) Finalize(lp *loop.Loop) {
 	for _, tr := range self.temp_file_map {
 		tr.remove()
 	}
-	for _, img := range self.images {
-		for _, r := range img.renderings {
-			if r.image_id > 0 {
-				g := self.new_graphics_command()
-				g.SetAction(GRT_action_delete).SetDelete(GRT_free_by_id).SetImageId(r.image_id)
-				_ = g.WriteWithPayloadToLoop(lp, nil)
-			}
-		}
-		img.renderings = nil
+	// the images can still be in use in another goroutine
+	for _, image_id := range self.transmitted_image_ids {
+		g := self.new_graphics_command()
+		g.SetAction(GRT_action_delete).SetDelete(GRT_free_by_id).SetImageId(image_id)
+		_ = g.WriteWithPayloadToLoop(lp, nil)
 	}
-	self.images = nil
 }
 
 func (self *ImageCollection) mark_img_as_needing_transmission(id uint32) bool {
@@ -413,6 +409,7 @@ func (self *ImageCollection) transmit_rendering(lp *loop.Loop, r *rendering) {
 	if r.image_id == 0 {
 		self.image_id_counter++
 		r.image_id = self.image_id_counter
+		self.transmitted_image_ids = append(self.transmitted_image_ids, r.image_id)
 	}
 	is_animated := len(r.img.Frames) > 0
 	transmit, verified := transmit_by_escape_code, false

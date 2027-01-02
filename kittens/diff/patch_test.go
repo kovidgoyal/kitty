@@ -3,6 +3,7 @@
 package diff
 
 import (
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +144,68 @@ func TestDiffWithGitRepository(t *testing.T) {
 	}
 }
 
+// Use the default config for the duration of the test
+func use_defaults(t *testing.T) {
+	prev_conf, prev_cmd, prev_git := conf, diff_cmd, isolated_git
+	t.Cleanup(func() { conf, diff_cmd, isolated_git = prev_conf, prev_cmd, prev_git })
+	conf, isolated_git = NewConfig(), nil
+	init_caches()
+}
+
+func write_file(t *testing.T, dir, name, text string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDiffWithTooManyLines(t *testing.T) {
+	use_defaults(t)
+	conf.Mark_moved_lines = true
+	tdir := t.TempDir()
+	left, right := write_file(t, tdir, "left", ""), write_file(t, tdir, "right", "\rab\n")
+	// what the diff program in macOS outputs
+	diff_cmd = []string{"/bin/sh", "-c", `printf '@@ -0,0 +1,2 @@\n+\r+ab\n+x\n'; exit 1`}
+	patch, err := do_diff(left, right, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch.added_count != 1 || patch.removed_count != 0 {
+		t.Fatalf("unexpected number of changed lines: +%d -%d", patch.added_count, patch.removed_count)
+	}
+}
+
+func TestDiffProgramWithCarriageReturns(t *testing.T) {
+	if _, err := exec.LookPath("diff"); err != nil {
+		t.Skip("diff not available")
+	}
+	use_defaults(t)
+	if err := set_diff_command("diff"); err != nil {
+		t.Fatal(err)
+	}
+	tdir := t.TempDir()
+	text := "x\ry\none\r\ntwo\nOLD\nfour\n" + strings.Repeat("same\n", 20)
+	left, right := write_file(t, tdir, "left", text), write_file(t, tdir, "right", strings.Replace(text, "OLD", "NEW", 1))
+	patch, err := do_diff(left, right, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := lines_for_path(left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range patch.all_hunks[0].chunks {
+		if !c.is_context && lines[c.left_start] != "OLD" {
+			t.Fatalf("incorrect line shown as removed: %#v", lines[c.left_start])
+		}
+	}
+}
+
 func TestWordDiffCenter(t *testing.T) {
 	re := regexp.MustCompile(`\S+`)
 	many_words := strings.Repeat("a ", 100000)
@@ -275,6 +338,24 @@ func TestWordDiffCenter(t *testing.T) {
 		}
 		if diff := cmp.Diff(tc.right_regions, c.right_regions, region_eq); diff != "" {
 			t.Errorf("word_diff_center(%q, %q) right_regions mismatch: %s", tc.left, tc.right, diff)
+		}
+	}
+}
+
+func TestDefaultWordRegex(t *testing.T) {
+	if r := NewConfig().Word_regex; r != default_word_regex {
+		t.Fatalf("the default for word_regex has changed to: %s", r)
+	}
+	// the group prevents the special casing of the default
+	regex, slow_regex := regexp.MustCompile(default_word_regex), regexp.MustCompile("("+default_word_regex+")")
+	parts := []string{"a", "bc", "é", "字", "\u0301", "1", " ", "\t", "\n", "\v", "\f", "\r", "\u00a0", "\u2003", ".", "_", "$", "+", "。", "«", "\xff", "\xe9"}
+	for range 10000 {
+		text := ""
+		for range rand.Intn(12) {
+			text += parts[rand.Intn(len(parts))]
+		}
+		if diff := cmp.Diff(words_in(text, slow_regex), words_in(text, regex), cmp.AllowUnexported(word{}), cmpopts.EquateEmpty()); diff != "" {
+			t.Fatalf("incorrect words in %#v:\n%s", text, diff)
 		}
 	}
 }

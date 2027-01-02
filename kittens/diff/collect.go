@@ -3,23 +3,29 @@
 package diff
 
 import (
-	"crypto/md5"
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/utils/images"
 )
 
 var _ = fmt.Print
 var path_name_map, remote_dirs map[string]string
 
-var mimetypes_cache, data_cache, hash_cache *utils.LRUCache[string, string]
+var mimetypes_cache, data_cache *utils.LRUCache[string, string]
 var size_cache *utils.LRUCache[string, int64]
 var lines_cache *utils.LRUCache[string, []string]
 var light_highlighted_lines_cache *utils.LRUCache[string, []string]
@@ -30,7 +36,7 @@ var link_cache *utils.LRUCache[string, link_info]
 func init_caches() {
 	path_name_map = make(map[string]string, 32)
 	remote_dirs = make(map[string]string, 32)
-	const sz = 4096
+	const sz = 0 // no limit, all files being shown are needed every time they are rendered
 	size_cache = utils.NewLRUCache[string, int64](sz)
 	mimetypes_cache = utils.NewLRUCache[string, string](sz)
 	data_cache = utils.NewLRUCache[string, string](sz)
@@ -38,7 +44,6 @@ func init_caches() {
 	lines_cache = utils.NewLRUCache[string, []string](sz)
 	light_highlighted_lines_cache = utils.NewLRUCache[string, []string](sz)
 	dark_highlighted_lines_cache = utils.NewLRUCache[string, []string](sz)
-	hash_cache = utils.NewLRUCache[string, string](sz)
 	link_cache = utils.NewLRUCache[string, link_info](sz)
 }
 
@@ -142,18 +147,6 @@ func is_path_text(path string) bool {
 		}
 		return utf8.ValidString(d)
 	})
-}
-
-func hash_for_path(path string) (string, error) {
-	return hash_cache.GetOrCreate(path, func(path string) (string, error) {
-		ans, err := data_for_path(path)
-		if err != nil {
-			return "", err
-		}
-		hash := md5.Sum(utils.UnsafeStringToBytes(ans))
-		return utils.UnsafeBytesToString(hash[:]), err
-	})
-
 }
 
 func text_to_lines(text string) []string {
@@ -326,6 +319,9 @@ func walk(base string, patterns []string, names *utils.Set[string], pmap, path_n
 		if err != nil {
 			return err
 		}
+		if link_cache != nil && d.Type()&fs.ModeSymlink == 0 {
+			link_cache.Set(path, link_info{}) // avoid an lstat() per file later
+		}
 		if name != "." {
 			path_name_map[path] = name
 			names.Add(name)
@@ -338,90 +334,169 @@ func walk(base string, patterns []string, names *utils.Set[string], pmap, path_n
 func (self *Collection) collect_files(left, right string) error {
 	left_names, right_names := utils.NewSet[string](16), utils.NewSet[string](16)
 	left_path_map, right_path_map := make(map[string]string, 16), make(map[string]string, 16)
-	err := walk(left, conf.Ignore_name, left_names, left_path_map, path_name_map)
-	if err != nil {
-		return err
-	}
-	if err = walk(right, conf.Ignore_name, right_names, right_path_map, path_name_map); err != nil {
+	left_path_name_map, right_path_name_map := make(map[string]string), make(map[string]string)
+	var lerr, rerr error
+	var wg sync.WaitGroup
+	wg.Go(func() { lerr = walk(left, conf.Ignore_name, left_names, left_path_map, left_path_name_map) })
+	wg.Go(func() { rerr = walk(right, conf.Ignore_name, right_names, right_path_map, right_path_name_map) })
+	wg.Wait()
+	maps.Copy(path_name_map, left_path_name_map)
+	maps.Copy(path_name_map, right_path_name_map)
+	if err := cmp.Or(lerr, rerr); err != nil {
 		return err
 	}
 	common_names := left_names.Intersect(right_names)
-	changed_names := utils.NewSet[string](common_names.Len())
-	for n := range common_names.Iterable() {
-		ld, err := data_for_path(left_path_map[n])
-		var rd string
-		if err == nil {
-			rd, err = data_for_path(right_path_map[n])
+	common := utils.Sort(common_names.AsSlice(), strings.Compare)
+	is_changed := make([]bool, len(common))
+	if err := for_each_in_parallel(num_file_readers, len(common), func(i int) (err error) {
+		l, r := left_path_map[common[i]], right_path_map[common[i]]
+		if is_changed[i], err = are_files_different(l, r); is_changed[i] {
+			is_path_text(l)
+			is_path_text(r)
 		}
-		if err != nil {
-			return err
-		}
-		if ld != rd {
-			changed_names.Add(n)
-			self.add_change(left_path_map[n], right_path_map[n])
-		} else {
-			if lstat, err := stat_for_path(left_path_map[n]); err == nil {
-				if rstat, err := stat_for_path(right_path_map[n]); err == nil {
-					if lstat.Mode() != rstat.Mode() {
-						// identical files with only a mode change
-						changed_names.Add(n)
-						self.add_change(left_path_map[n], right_path_map[n])
-					}
-				}
-			}
+		return
+	}); err != nil {
+		return err
+	}
+	for i, name := range common {
+		if is_changed[i] {
+			self.add_change(left_path_map[name], right_path_map[name])
 		}
 	}
-	removed := left_names.Subtract(common_names)
-	added := right_names.Subtract(common_names)
-	ahash, rhash := make(map[string]string, added.Len()), make(map[string]string, removed.Len())
-	for a := range added.Iterable() {
-		ahash[a], err = hash_for_path(right_path_map[a])
-		if err != nil {
-			return err
-		}
+	// The files present on only one side
+	paths := []string{}
+	for _, name := range utils.Sort(left_names.Subtract(common_names).AsSlice(), strings.Compare) {
+		paths = append(paths, left_path_map[name])
 	}
-	for r := range removed.Iterable() {
-		rhash[r], err = hash_for_path(left_path_map[r])
-		if err != nil {
-			return err
-		}
+	num_removed := len(paths)
+	for _, name := range utils.Sort(right_names.Subtract(common_names).AsSlice(), strings.Compare) {
+		paths = append(paths, right_path_map[name])
 	}
-	added_names := utils.Sort(added.AsSlice(), strings.Compare)
-	removed_names := utils.Sort(removed.AsSlice(), strings.Compare)
-	renamed := utils.NewSet[string](removed.Len())
+	data, renamed := make([]string, len(paths)), make([]bool, len(paths))
+	if err := for_each_in_parallel(num_file_readers, len(paths), func(i int) (err error) {
+		data[i], err = data_for_path(paths[i])
+		return
+	}); err != nil {
+		return err
+	}
+	type rename_key struct {
+		data, name string
+		is_link    bool
+	}
 	// Pair files that also have the same name first, so that they are not
 	// claimed by some other file with the same contents
 	for _, same_name_only := range []bool{true, false} {
-		for _, name := range removed_names {
-			if renamed.Has(name) {
-				continue
+		added := make(map[rename_key][]int, len(paths)-num_removed)
+		key_for := func(i int) rename_key {
+			_, is_link := link_target(paths[i])
+			return rename_key{data[i], utils.IfElse(same_name_only, filepath.Base(paths[i]), ""), is_link}
+		}
+		for i := num_removed; i < len(paths); i++ {
+			if !renamed[i] {
+				added[key_for(i)] = append(added[key_for(i)], i)
 			}
-			for _, n := range added_names {
-				if !added.Has(n) || ahash[n] != rhash[name] || (same_name_only && filepath.Base(n) != filepath.Base(name)) {
-					continue
-				}
-				ld, _ := data_for_path(left_path_map[name])
-				rd, _ := data_for_path(right_path_map[n])
-				_, left_is_link := link_target(left_path_map[name])
-				_, right_is_link := link_target(right_path_map[n])
-				if ld == rd && left_is_link == right_is_link {
-					self.add_rename(left_path_map[name], right_path_map[n])
-					added.Discard(n)
-					renamed.Add(name)
-					break
-				}
+		}
+		for i := range num_removed {
+			if candidates := added[key_for(i)]; !renamed[i] && len(candidates) > 0 {
+				self.add_rename(paths[i], paths[candidates[0]])
+				renamed[i], renamed[candidates[0]] = true, true
+				added[key_for(i)] = candidates[1:]
 			}
 		}
 	}
-	for _, name := range removed_names {
-		if !renamed.Has(name) {
-			self.add_removal(left_path_map[name])
+	if err := for_each_in_parallel(0, len(paths), func(i int) error {
+		if !renamed[i] && is_path_text(paths[i]) {
+			_, _ = lines_for_path(paths[i]) // cache them
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	for name := range added.Iterable() {
-		self.add_add(right_path_map[name])
+	for i, path := range paths {
+		switch {
+		case renamed[i]:
+		case i < num_removed:
+			self.add_removal(path)
+		default:
+			self.add_add(path)
+		}
 	}
 	return nil
+}
+
+// more threads just contend for locks in the kernel when reading many files
+var num_file_readers = min(utils.IfElse(runtime.GOOS == "darwin", 4, 8), runtime.NumCPU())
+
+// Call f for 0 to num-1 in num_threads threads, or one per CPU if zero, stopping at the first error
+func for_each_in_parallel(num_threads, num int, f func(i int) error) (err error) {
+	var once sync.Once
+	ctx := images.Context{}
+	ctx.SetNumberOfThreads(num_threads)
+	if perr := ctx.SafeParallel(0, num, func(nums <-chan int) {
+		for i := range nums {
+			if ferr := f(i); ferr != nil {
+				once.Do(func() { err = ferr })
+				for range nums {
+				}
+			}
+		}
+	}); perr != nil {
+		return perr
+	}
+	return
+}
+
+var compare_buffers = sync.Pool{New: func() any { return new([2][32 * 1024]byte) }}
+
+func are_files_different(left, right string) (bool, error) {
+	_, left_is_link := link_target(left)
+	_, right_is_link := link_target(right)
+	if left_is_link || right_is_link {
+		ld, lerr := data_for_path(left)
+		rd, rerr := data_for_path(right)
+		lstat, lstat_err := stat_for_path(left)
+		rstat, rstat_err := stat_for_path(right)
+		if err := cmp.Or(lerr, rerr, lstat_err, rstat_err); err != nil {
+			return false, err
+		}
+		return ld != rd || lstat.Mode() != rstat.Mode(), nil
+	}
+	l, err := os.Open(left)
+	if err != nil {
+		return false, err
+	}
+	defer l.Close()
+	r, err := os.Open(right)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	lstat, lerr := l.Stat()
+	rstat, rerr := r.Stat()
+	if err := cmp.Or(lerr, rerr); err != nil {
+		return false, err
+	}
+	if lstat.Mode() != rstat.Mode() {
+		return true, nil
+	}
+	bufs := compare_buffers.Get().(*[2][32 * 1024]byte)
+	defer compare_buffers.Put(bufs)
+	lbuf, rbuf := bufs[0][:], bufs[1][:]
+	for {
+		ln, lerr := io.ReadFull(l, lbuf)
+		rn, rerr := io.ReadFull(r, rbuf)
+		for _, err := range []error{lerr, rerr} {
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return false, err
+			}
+		}
+		if !bytes.Equal(lbuf[:ln], rbuf[:rn]) {
+			return true, nil
+		}
+		if lerr != nil {
+			return false, nil
+		}
+	}
 }
 
 func create_collection(left, right string) (ans *Collection, err error) {

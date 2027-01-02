@@ -102,7 +102,7 @@ func DownloadFileWithProgress(destpath, url string, try_xz, kill_if_signaled boo
 	}
 
 	do_download := func() {
-		lp.RecoverFromPanicInGoRoutine()
+		defer lp.RecoverFromPanicInGoRoutine()
 		dl_data.mutex.Lock()
 		dl_data.download_started = true
 		dl_data.mutex.Unlock()

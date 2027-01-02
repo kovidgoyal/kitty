@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -316,6 +318,11 @@ func title_lines(left_path, right_path string, columns, margin_size int, ans []*
 	return append(ans, &ll, &l2)
 }
 
+type RenderedItem struct {
+	path, item_type, changed_path string
+	lines                         []*LogicalLine
+}
+
 type LogicalLines struct {
 	lines                []*LogicalLine
 	title_line_indices   []int // sorted indices of TITLE_LINEs in lines -- used for sticky_header
@@ -428,7 +435,12 @@ func human_readable(size int64) string {
 	return s + " " + suffix
 }
 
+// The image collection reports images as not loaded when it is in use by another go routine
+var image_lines_mutex sync.Mutex
+
 func image_lines(left_path, right_path string, screen_size screen_size, margin_size int, image_size graphics.Size, ans []*LogicalLine) ([]*LogicalLine, error) {
+	image_lines_mutex.Lock()
+	defer image_lines_mutex.Unlock()
 	columns := screen_size.columns
 	available_cols := columns/2 - margin_size
 	ll, err := first_binary_line(left_path, right_path, columns, margin_size, func(path string) (string, error) {
@@ -573,8 +585,20 @@ func hunk_title(hunk *Hunk) string {
 	return fmt.Sprintf("@@ -%d,%d +%d,%d @@ %s", hunk.left_start+1, hunk.left_count, hunk.right_start+1, hunk.right_count, hunk.title)
 }
 
-func lines_for_context_chunk(data *DiffData, _ int, chunk *Chunk, _ int, ans []*LogicalLine) []*LogicalLine {
-	for i := 0; i < chunk.left_count; i++ {
+const render_batch_size = 1024
+
+// Append the lines from every batch, in order
+func render_in_parallel(num_batches int, ans []*LogicalLine, render_batch func(i int) []*LogicalLine) ([]*LogicalLine, error) {
+	batches := make([][]*LogicalLine, num_batches)
+	err := for_each_in_parallel(0, num_batches, func(i int) error {
+		batches[i] = render_batch(i)
+		return nil
+	})
+	return append(ans, slices.Concat(batches...)...), err
+}
+
+func lines_for_context_chunk(data *DiffData, chunk *Chunk, start, limit int, ans []*LogicalLine) []*LogicalLine {
+	for i := start; i < limit; i++ {
 		left_line_number := chunk.left_start + i
 		right_line_number := chunk.right_start + i
 		ll := LogicalLine{line_type: CONTEXT_LINE,
@@ -623,10 +647,10 @@ func render_half_line(line_number int, line, ltype string, available_cols int, c
 	return ans
 }
 
-func lines_for_diff_chunk(data *DiffData, _ int, chunk *Chunk, _ int, ans []*LogicalLine) []*LogicalLine {
+func lines_for_diff_chunk(data *DiffData, chunk *Chunk, start, limit int, ans []*LogicalLine) []*LogicalLine {
 	common := utils.Min(chunk.left_count, chunk.right_count)
 	ll, rl := make([]HalfScreenLine, 0, 32), make([]HalfScreenLine, 0, 32)
-	for i := 0; i < utils.Max(chunk.left_count, chunk.right_count); i++ {
+	for i := start; i < limit; i++ {
 		ll, rl = ll[:0], rl[:0]
 		var center Center
 		left_lnum, right_lnum := 0, 0
@@ -716,7 +740,7 @@ func lines_for_diff(left_path string, right_path string, patch *Patch, columns, 
 		}
 	}
 
-	for hunk_num, hunk := range patch.all_hunks {
+	hunk_title_line := func(hunk *Hunk) *LogicalLine {
 		htl := ht
 		htl.left_reference.linenum = hunk.left_start + 1
 		htl.right_reference.linenum = hunk.right_start + 1
@@ -725,16 +749,44 @@ func lines_for_diff(left_path string, right_path string, patch *Patch, columns, 
 			sl.left.marked_up_text = line
 			htl.screen_lines = append(htl.screen_lines, &sl)
 		}
-		ans = append(ans, &htl)
-		for cnum, chunk := range hunk.chunks {
-			if chunk.is_context {
-				ans = lines_for_context_chunk(&data, hunk_num, chunk, cnum, ans)
-			} else {
-				ans = lines_for_diff_chunk(&data, hunk_num, chunk, cnum, ans)
+		return &htl
+	}
+	// split into batches of about the same number of lines, to be rendered in parallel
+	type line_range struct {
+		hunk         *Hunk
+		chunk        *Chunk // nil for the title of the hunk
+		start, limit int
+	}
+	batches, batch_size := [][]line_range{nil}, 0
+	add := func(r line_range) {
+		if batch_size >= render_batch_size {
+			batches, batch_size = append(batches, nil), 0
+		}
+		batches[len(batches)-1] = append(batches[len(batches)-1], r)
+		batch_size += r.limit - r.start
+	}
+	for _, hunk := range patch.all_hunks {
+		add(line_range{hunk: hunk, limit: 1})
+		for _, chunk := range hunk.chunks {
+			num_lines := max(chunk.left_count, chunk.right_count)
+			for start := 0; start < num_lines; start += render_batch_size {
+				add(line_range{hunk, chunk, start, min(start+render_batch_size, num_lines)})
 			}
 		}
 	}
-	return ans, nil
+	return render_in_parallel(len(batches), ans, func(i int) (ans []*LogicalLine) {
+		for _, r := range batches[i] {
+			switch {
+			case r.chunk == nil:
+				ans = append(ans, hunk_title_line(r.hunk))
+			case r.chunk.is_context:
+				ans = lines_for_context_chunk(&data, r.chunk, r.start, r.limit, ans)
+			default:
+				ans = lines_for_diff_chunk(&data, r.chunk, r.start, r.limit, ans)
+			}
+		}
+		return
+	})
 }
 
 func all_lines(path string, columns, margin_size int, is_add bool, ans []*LogicalLine) ([]*LogicalLine, error) {
@@ -757,9 +809,8 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 	} else {
 		msg_lines = splitlines(`This file was removed`, available_cols)
 	}
-	for line_number, line := range lines {
-		hlines := make([]HalfScreenLine, 0, 8)
-		hlines = render_half_line(line_number, line, ltype, available_cols, Center{}, false, hlines)
+	render_line := func(line_number int, hlines []HalfScreenLine) *LogicalLine {
+		hlines = render_half_line(line_number, lines[line_number], ltype, available_cols, Center{}, false, hlines[:0])
 		l := ll
 		if is_add {
 			l.right_reference.linenum = line_number + 1
@@ -767,12 +818,12 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 			l.left_reference.linenum = line_number + 1
 		}
 		l.is_change_start = line_number == 0
-		for i, hl := range hlines {
+		for _, hl := range hlines {
 			sl := ScreenLine{}
 			if is_add {
 				sl.right = hl
 				if len(msg_lines) > 0 {
-					sl.left.marked_up_text = msg_lines[i]
+					sl.left.marked_up_text = msg_lines[0]
 					sl.left.is_filler = true
 					msg_lines = msg_lines[1:]
 				} else {
@@ -781,7 +832,7 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 			} else {
 				sl.left = hl
 				if len(msg_lines) > 0 {
-					sl.right.marked_up_text = msg_lines[i]
+					sl.right.marked_up_text = msg_lines[0]
 					sl.right.is_filler = true
 					msg_lines = msg_lines[1:]
 				} else {
@@ -790,9 +841,22 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 			}
 			l.screen_lines = append(l.screen_lines, &sl)
 		}
-		ans = append(ans, &l)
+		return &l
 	}
-	return ans, nil
+	render_lines := func(start, limit int, ans []*LogicalLine) []*LogicalLine {
+		hlines := make([]HalfScreenLine, 0, 8)
+		for i := start; i < limit; i++ {
+			ans = append(ans, render_line(i, hlines))
+		}
+		return ans
+	}
+	// the first few lines also have the message
+	num := min(len(lines), len(msg_lines))
+	ans = render_lines(0, num, ans)
+	return render_in_parallel((len(lines)-num+render_batch_size-1)/render_batch_size, ans, func(i int) []*LogicalLine {
+		start := num + i*render_batch_size
+		return render_lines(start, min(start+render_batch_size, len(lines)), make([]*LogicalLine, 0, render_batch_size))
+	})
 }
 
 func rename_lines(path, other_path string, columns, margin_size int, ans []*LogicalLine) ([]*LogicalLine, error) {
@@ -809,25 +873,15 @@ func rename_lines(path, other_path string, columns, margin_size int, ans []*Logi
 
 func render(collection *Collection, diff_map map[string]*Patch, screen_size screen_size, largest_line_number int, image_size graphics.Size) (result *LogicalLines, err error) {
 	margin_size := utils.Max(3, len(strconv.Itoa(largest_line_number))+1)
-	ans := make([]*LogicalLine, 0, 1024)
-	var title_line_indices []int
-	track_titles := conf != nil && conf.Sticky_header
 	columns := screen_size.columns
-	err = collection.Apply(func(path, item_type, changed_path string) error {
-		if track_titles {
-			title_line_indices = append(title_line_indices, len(ans))
-		}
+	// called concurrently
+	render_item := func(path, item_type, changed_path string) (ans []*LogicalLine, err error) {
 		ans = title_lines(path, changed_path, columns, margin_size, ans)
-		defer func() {
-			ans = append(ans, &LogicalLine{line_type: EMPTY_LINE, screen_lines: []*ScreenLine{{}}})
-		}()
-
 		is_binary := !is_path_text(path)
 		if !is_binary && item_type == `diff` && !is_path_text(changed_path) {
 			is_binary = true
 		}
 		is_img := is_binary && is_image(path) || (item_type == `diff` && is_image(changed_path))
-		_ = is_img
 		switch item_type {
 		case "diff":
 			if is_binary {
@@ -839,9 +893,6 @@ func render(collection *Collection, diff_map map[string]*Patch, screen_size scre
 			} else {
 				ans, err = lines_for_diff(path, changed_path, diff_map[path], columns, margin_size, ans)
 			}
-			if err != nil {
-				return err
-			}
 		case "add":
 			if is_binary {
 				if is_img {
@@ -851,9 +902,6 @@ func render(collection *Collection, diff_map map[string]*Patch, screen_size scre
 				}
 			} else {
 				ans, err = all_lines(path, columns, margin_size, true, ans)
-			}
-			if err != nil {
-				return err
 			}
 		case "removal":
 			if is_binary {
@@ -865,25 +913,39 @@ func render(collection *Collection, diff_map map[string]*Patch, screen_size scre
 			} else {
 				ans, err = all_lines(path, columns, margin_size, false, ans)
 			}
-			if err != nil {
-				return err
-			}
 		case "rename":
 			ans, err = rename_lines(path, changed_path, columns, margin_size, ans)
-			if err != nil {
-				return err
-			}
 		default:
-			return fmt.Errorf("Unknown change type: %#v", item_type)
+			err = fmt.Errorf("Unknown change type: %#v", item_type)
 		}
+		return append(ans, &LogicalLine{line_type: EMPTY_LINE, screen_lines: []*ScreenLine{{}}}), err
+	}
+	items := make([]RenderedItem, 0, collection.Len())
+	_ = collection.Apply(func(path, item_type, changed_path string) error {
+		items = append(items, RenderedItem{path: path, item_type: item_type, changed_path: changed_path})
 		return nil
 	})
-	var ll []*LogicalLine
-	if len(ans) > 1 {
-		ll = ans[:len(ans)-1]
+	if err = for_each_in_parallel(0, len(items), func(i int) (err error) {
+		x := &items[i]
+		x.lines, err = render_item(x.path, x.item_type, x.changed_path)
+		return
+	}); err != nil {
+		return nil, err
+	}
+	lines := make([]*LogicalLine, 0, 1024)
+	var title_line_indices []int
+	track_titles := conf != nil && conf.Sticky_header
+	for _, x := range items {
+		if track_titles {
+			title_line_indices = append(title_line_indices, len(lines))
+		}
+		lines = append(lines, x.lines...)
+	}
+	if len(lines) > 1 {
+		lines = lines[:len(lines)-1]
 	} else {
 		// Having am empty list of lines causes panics later on
-		ll = []*LogicalLine{{line_type: EMPTY_LINE, screen_lines: []*ScreenLine{{}}}}
+		lines = []*LogicalLine{{line_type: EMPTY_LINE, screen_lines: []*ScreenLine{{}}}}
 	}
-	return &LogicalLines{lines: ll, title_line_indices: title_line_indices, margin_size: margin_size, columns: columns}, err
+	return &LogicalLines{lines: lines, title_line_indices: title_line_indices, margin_size: margin_size, columns: columns}, nil
 }

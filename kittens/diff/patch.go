@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	parallel "github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/kitty/kittens/diff/xdiff"
@@ -150,28 +152,47 @@ var word_regexp = sync.OnceValues(func() (*regexp.Regexp, error) {
 // this fall back to changed_center.
 const max_word_diff_words = 2048
 
+type word struct {
+	text   string
+	offset int
+	size   int
+}
+
+const default_word_regex = `[^\s\p{P}]+`
+
+func words_in(text string, re *regexp.Regexp) (ans []word) {
+	if re.String() != default_word_regex {
+		for _, m := range re.FindAllStringIndex(text, -1) {
+			ans = append(ans, word{text[m[0]:m[1]], m[0], m[1] - m[0]})
+		}
+		return
+	}
+	// the same matches as from the regexp, but many times faster
+	ans = make([]word, 0, 1+len(text)/4)
+	start := -1
+	for i, ch := range text {
+		if strings.ContainsRune(" \t\n\f\r", ch) || unicode.IsPunct(ch) {
+			if start > -1 {
+				ans = append(ans, word{text[start:i], start, i - start})
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+	}
+	if start > -1 {
+		ans = append(ans, word{text[start:], start, len(text) - start})
+	}
+	return
+}
+
 // word_diff_center computes highlighted regions for changed words between left and right.
 func word_diff_center(left, right string, re *regexp.Regexp) Center {
-	left_matches := re.FindAllStringIndex(left, -1)
-	right_matches := re.FindAllStringIndex(right, -1)
+	left_words, right_words := words_in(left, re), words_in(right, re)
 	// Changed words are only highlighted when they pair up by position, which
 	// is impossible when the word counts differ, so skip the LCS in that case.
-	if len(left_matches) != len(right_matches) {
+	if len(left_words) != len(right_words) {
 		return changed_center(left, right)
-	}
-
-	type word struct {
-		text   string
-		offset int
-		size   int
-	}
-	left_words := make([]word, len(left_matches))
-	right_words := make([]word, len(right_matches))
-	for i, m := range left_matches {
-		left_words[i] = word{text: left[m[0]:m[1]], offset: m[0], size: m[1] - m[0]}
-	}
-	for i, m := range right_matches {
-		right_words[i] = word{text: right[m[0]:m[1]], offset: m[0], size: m[1] - m[0]}
 	}
 
 	// Strip common prefix and suffix words so LCS only runs on the differing middle.
@@ -346,6 +367,8 @@ func (self *Hunk) context_line() {
 	self.current_chunk.context_line()
 }
 
+var err_too_many_lines = errors.New("The diff refers to more lines than are present in the files")
+
 func (self *Hunk) finalize(left_lines, right_lines []string) error {
 	if self.current_chunk != nil {
 		self.chunks = append(self.chunks, self.current_chunk)
@@ -357,6 +380,9 @@ func (self *Hunk) finalize(left_lines, right_lines []string) error {
 	}
 	if c.right_start+c.right_count != self.right_start+self.right_count {
 		return fmt.Errorf("Right side line mismatch %d != %d", c.right_start+c.right_count, self.right_start+self.right_count)
+	}
+	if (self.left_count > 0 && c.left_start+c.left_count > len(left_lines)) || (self.right_count > 0 && c.right_start+c.right_count > len(right_lines)) {
+		return err_too_many_lines
 	}
 	for _, c := range self.chunks {
 		c.finalize(left_lines, right_lines)
@@ -599,6 +625,10 @@ func run_diff_command(path1, path2 string, num_of_context_lines int) (patch stri
 	return stdout.String(), nil
 }
 
+func has_lone_cr(data string) bool {
+	return strings.Count(data, "\r") != strings.Count(data, "\r\n")
+}
+
 func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 	// Symlinks that are compared by their targets have no file that can be
 	// given to an external command, so use the builtin differ for them.
@@ -618,28 +648,32 @@ func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 			return
 		}
 	}
-	left_lines, err := lines_for_path(file1)
+	var lines [2][]string
+	if err = for_each_in_parallel(0, 2, func(i int) (err error) {
+		lines[i], err = lines_for_path([]string{file1, file2}[i])
+		return
+	}); err != nil {
+		return
+	}
+	left_lines, right_lines := lines[0], lines[1]
+	data1, err := data_for_path(file1)
 	if err != nil {
 		return
 	}
-	right_lines, err := lines_for_path(file2)
+	data2, err := data_for_path(file2)
 	if err != nil {
 		return
 	}
-	if len(diff_cmd) > 0 && !is_link1 && !is_link2 {
+	// the BSD diff program used by macOS also ends lines at a lone \r
+	bad_diff_cmd := runtime.GOOS != "linux" && len(diff_cmd) > 0 && filepath.Base(diff_cmd[0]) == "diff" && (has_lone_cr(data1) || has_lone_cr(data2))
+	if len(diff_cmd) > 0 && !is_link1 && !is_link2 && !bad_diff_cmd {
 		raw, err := run_diff_command(path1, path2, context_count)
 		if err != nil {
 			return nil, err
 		}
-		return parse_patch(raw, left_lines, right_lines)
-	}
-	data1, err := data_for_path(path1)
-	if err != nil {
-		return
-	}
-	data2, err := data_for_path(path2)
-	if err != nil {
-		return
+		if ans, err = parse_patch(raw, left_lines, right_lines); err != err_too_many_lines {
+			return ans, err
+		}
 	}
 	// a symlink target is not text in any language
 	var find_title xdiff.TitleFinder

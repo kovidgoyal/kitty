@@ -50,6 +50,8 @@ type AsyncResult struct {
 	collection *Collection
 	diff_map   map[string]*Patch
 	page_size  graphics.Size
+
+	context_count int // of diff_map
 }
 
 var image_collection *graphics.ImageCollection
@@ -102,6 +104,7 @@ type Handler struct {
 	current_search_is_regex, current_search_is_backward bool
 	largest_line_number                                 int
 	images_resized_to                                   graphics.Size
+	images_loaded                                       bool
 }
 
 func (self *Handler) calculate_statistics() {
@@ -174,7 +177,7 @@ func (self *Handler) on_capabilities_received(tc loop.TerminalCapabilities) erro
 	set_terminal_colors(self.lp)
 	self.terminal_capabilities_received = true
 	if self.diff_map != nil {
-		return self.handle_async_result(AsyncResult{rtype: DIFF, diff_map: self.diff_map})
+		return self.handle_async_result(AsyncResult{rtype: DIFF, diff_map: self.diff_map, context_count: self.current_context_count})
 	}
 	self.draw_screen()
 	return nil
@@ -189,7 +192,10 @@ func (self *Handler) on_color_scheme_change(cp loop.ColorPreference) error {
 		use_light_colors = light
 		set_terminal_colors(self.lp)
 		self.highlight_all()
-		self.draw_screen()
+		if self.diff_map == nil {
+			self.draw_screen()
+		}
+		return self.rerender_diff()
 	}
 	return nil
 }
@@ -210,7 +216,7 @@ func (self *Handler) initialize() {
 	self.original_context_count = self.current_context_count
 	self.async_results = make(chan AsyncResult, 32)
 	go func() {
-		self.lp.RecoverFromPanicInGoRoutine()
+		defer self.lp.RecoverFromPanicInGoRoutine()
 		r := AsyncResult{}
 		r.collection, r.err = create_collection(self.left, self.right)
 		self.async_results <- r
@@ -219,7 +225,10 @@ func (self *Handler) initialize() {
 	self.draw_screen()
 }
 
-func (self *Handler) generate_diff() {
+func (self *Handler) generate_diff() (num_files int) {
+	if self.collection == nil { // will be called again when the collection is ready
+		return
+	}
 	self.diff_map = nil
 	jobs := make([]diff_job, 0, 32)
 	_ = self.collection.Apply(func(path, typ, changed_path string) error {
@@ -230,13 +239,14 @@ func (self *Handler) generate_diff() {
 		}
 		return nil
 	})
+	r := AsyncResult{rtype: DIFF, context_count: self.current_context_count}
 	go func() {
-		self.lp.RecoverFromPanicInGoRoutine()
-		r := AsyncResult{rtype: DIFF}
-		r.diff_map, r.err = diff(jobs, self.current_context_count)
+		defer self.lp.RecoverFromPanicInGoRoutine()
+		r.diff_map, r.err = diff(jobs, r.context_count)
 		self.async_results <- r
 		self.lp.WakeupMainThread()
 	}()
+	return len(jobs)
 }
 
 func (self *Handler) on_wakeup() error {
@@ -261,6 +271,9 @@ var dark_highlight_started bool
 var light_highlight_started bool
 
 func (self *Handler) highlight_all() {
+	if self.collection == nil { // will be called again when the collection is ready
+		return
+	}
 	if (use_light_colors && light_highlight_started) || (!use_light_colors && dark_highlight_started) {
 		return
 	}
@@ -269,14 +282,41 @@ func (self *Handler) highlight_all() {
 	} else {
 		dark_highlight_started = true
 	}
-	text_files := utils.Filter(self.collection.paths_to_highlight.AsSlice(), is_path_text)
+	visible, rest := self.files_to_highlight()
+	light := use_light_colors
 	go func() {
-		self.lp.RecoverFromPanicInGoRoutine()
-		r := AsyncResult{rtype: HIGHLIGHT}
-		highlight_all(text_files, use_light_colors)
-		self.async_results <- r
-		self.lp.WakeupMainThread()
+		defer self.lp.RecoverFromPanicInGoRoutine()
+		for _, paths := range [][]string{visible, rest} {
+			if len(paths) > 0 {
+				highlight_all(paths, light)
+				self.async_results <- AsyncResult{rtype: HIGHLIGHT}
+				self.lp.WakeupMainThread()
+			}
+		}
 	}()
+}
+
+// The text files that need highlighting, separated into the ones on screen and the rest
+func (self *Handler) files_to_highlight() (visible, rest []string) {
+	on_screen := utils.NewSet[string]()
+	if self.diff_map != nil && self.logical_lines != nil {
+		first := self.scroll_pos()
+		last := self.pos_for_line(self.line_for_pos(first) + self.screen_size.num_lines)
+		for i := first.logical_line; i <= last.logical_line; i++ {
+			l := self.logical_lines.At(i)
+			on_screen.AddItems(l.left_reference.path, self.collection.changes[l.left_reference.path], l.right_reference.path)
+		}
+	}
+	for path := range self.collection.paths_to_highlight.Iterable() {
+		if is_path_text(path) {
+			if on_screen.Has(path) {
+				visible = append(visible, path)
+			} else {
+				rest = append(rest, path)
+			}
+		}
+	}
+	return
 }
 
 func (self *Handler) load_all_images() {
@@ -294,7 +334,7 @@ func (self *Handler) load_all_images() {
 	if self.image_count > 0 {
 		image_collection.Initialize(self.lp)
 		go func() {
-			self.lp.RecoverFromPanicInGoRoutine()
+			defer self.lp.RecoverFromPanicInGoRoutine()
 			r := AsyncResult{rtype: IMAGE_LOAD}
 			image_collection.LoadAll()
 			self.async_results <- r
@@ -309,14 +349,14 @@ func (self *Handler) resize_all_images_if_needed() {
 	}
 	margin_size := self.logical_lines.margin_size
 	columns := self.logical_lines.columns
-	available_cols := columns/2 - margin_size
+	available_cols := max(1, columns/2-margin_size)
 	sz := graphics.Size{
 		Width:  available_cols * self.screen_size.cell_width,
 		Height: self.screen_size.num_lines * 2 * self.screen_size.cell_height,
 	}
-	if sz != self.images_resized_to && self.image_count > 0 {
+	if sz != self.images_resized_to && self.images_loaded {
 		go func() {
-			self.lp.RecoverFromPanicInGoRoutine()
+			defer self.lp.RecoverFromPanicInGoRoutine()
 			image_collection.ResizeForPageSize(sz.Width, sz.Height)
 			r := AsyncResult{rtype: IMAGE_RESIZE, page_size: sz}
 			self.async_results <- r
@@ -340,10 +380,16 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 	switch r.rtype {
 	case COLLECTION:
 		self.collection = r.collection
-		self.generate_diff()
-		self.highlight_all()
+		// highlighting many files slows down showing the diff
+		const max_files_to_highlight_while_diffing = 32
+		if self.generate_diff() <= max_files_to_highlight_while_diffing {
+			self.highlight_all()
+		}
 		self.load_all_images()
 	case DIFF:
+		if r.context_count != self.current_context_count {
+			return nil // the diff for the current count is still being generated
+		}
 		self.diff_map = r.diff_map
 		if !self.terminal_capabilities_received {
 			return nil // on_capabilities_received() handles it
@@ -360,10 +406,14 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 			self.restore_position = nil
 		}
 		self.draw_screen()
+		self.highlight_all()
 	case IMAGE_RESIZE:
 		self.images_resized_to = r.page_size
 		return self.rerender_diff()
-	case IMAGE_LOAD, HIGHLIGHT:
+	case IMAGE_LOAD:
+		self.images_loaded = true
+		return self.rerender_diff()
+	case HIGHLIGHT:
 		return self.rerender_diff()
 	}
 	return nil
@@ -419,6 +469,9 @@ func (self *Handler) render_diff() (err error) {
 }
 
 func (self *Handler) draw_image(key string, _, starting_row int) {
+	if self.images_resized_to == (graphics.Size{}) {
+		return // would wait for all images to be loaded
+	}
 	image_collection.PlaceImageSubRect(self.lp, key, self.images_resized_to, 0, self.screen_size.cell_height*starting_row, -1, -1)
 }
 

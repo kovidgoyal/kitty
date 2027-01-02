@@ -214,6 +214,8 @@ Detailed list of changes
   the remote computer, without downloading it. The command to run can be set per
   host with :opt:`kitten-ssh.remote_file_command`
 
+- diff kitten: Show diffs of directories, many files and large files faster
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
@@ -316,6 +318,11 @@ Detailed list of changes
 
 - diff kitten: fix search, copying, rename detection, highlighting and symlinks
   (:pull:`11268`)
+
+- diff kitten: Fix crashes in narrow windows, when quitting while images are
+  being resized, when the color scheme or number of context lines changes and
+  with lone carriage returns when :opt:`kitten-diff.diff_cmd` is ``diff``. Also
+  fix images sometimes never being shown
 
 - Fix overlapping :opt:`symbol_map` and :opt:`narrow_symbols` ranges sometimes
   using an earlier rule or causing an error (:pull:`11278`)
