@@ -1,3 +1,5 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
 package diff
 
 import (
@@ -9,6 +11,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
+//kitty:race
 func TestPanicInGoRoutineIsRecovered(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {

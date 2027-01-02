@@ -23,6 +23,7 @@ func (self *hooked_image) At(x, y int) color.Color {
 	return self.Image.At(x, y)
 }
 
+//kitty:race
 func TestFinalizeWhileResizingImages(t *testing.T) {
 	lp, err := loop.New()
 	if err != nil {

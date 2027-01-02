@@ -318,7 +318,7 @@ func title_lines(left_path, right_path string, columns, margin_size int, ans []*
 	return append(ans, &ll, &l2)
 }
 
-type RenderedItem struct {
+type rendered_item struct {
 	path, item_type, changed_path string
 	lines                         []*LogicalLine
 }
@@ -920,9 +920,9 @@ func render(collection *Collection, diff_map map[string]*Patch, screen_size scre
 		}
 		return append(ans, &LogicalLine{line_type: EMPTY_LINE, screen_lines: []*ScreenLine{{}}}), err
 	}
-	items := make([]RenderedItem, 0, collection.Len())
+	items := make([]rendered_item, 0, collection.Len())
 	_ = collection.Apply(func(path, item_type, changed_path string) error {
-		items = append(items, RenderedItem{path: path, item_type: item_type, changed_path: changed_path})
+		items = append(items, rendered_item{path: path, item_type: item_type, changed_path: changed_path})
 		return nil
 	})
 	if err = for_each_in_parallel(0, len(items), func(i int) (err error) {

@@ -106,6 +106,7 @@ func TestDiffColorSchemeChanges(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestChangingContextWhileDiffing(t *testing.T) {
 	use_defaults(t)
 	defer func(l *loop.Loop) { lp, light_highlight_started, dark_highlight_started = l, false, false }(lp)
@@ -142,6 +143,7 @@ func TestChangingContextWhileDiffing(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestTogglingContextWhileDiffingKeepsPosition(t *testing.T) {
 	use_defaults(t)
 	defer func(l *loop.Loop) { lp, light_highlight_started, dark_highlight_started = l, false, false }(lp)
@@ -181,6 +183,7 @@ func TestTogglingContextWhileDiffingKeepsPosition(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestDrawingDoesNotWaitForImages(t *testing.T) {
 	defer func(c *graphics.ImageCollection) { image_collection = c }(image_collection)
 	// reading the image blocks until the other end is opened
@@ -214,6 +217,7 @@ func TestDrawingDoesNotWaitForImages(t *testing.T) {
 	<-loaded
 }
 
+//kitty:race
 func TestImagesAreResizedAfterLoading(t *testing.T) {
 	use_defaults(t)
 	defer func(c *graphics.ImageCollection) { image_collection = c }(image_collection)
@@ -263,6 +267,7 @@ func TestImagesAreResizedAfterLoading(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestHighlightingWaitsForDiffWithManyAddedFiles(t *testing.T) {
 	use_defaults(t)
 	defer func(l *loop.Loop, light bool) {
@@ -289,6 +294,7 @@ func TestHighlightingWaitsForDiffWithManyAddedFiles(t *testing.T) {
 	<-h.async_results
 }
 
+//kitty:race
 func TestHighlightingWaitsForDiffOfManyFiles(t *testing.T) {
 	use_defaults(t)
 	defer func(l *loop.Loop, light bool) {
