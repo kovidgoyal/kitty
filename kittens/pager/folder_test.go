@@ -158,7 +158,7 @@ func TestFolderOfArchiveBeingRead(t *testing.T) {
 	r, w := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := l.write_archive_folder(w, "d")
+		err := l.write_archive_folder(t.Context(), w, "d")
 		_ = w.Close()
 		done <- err
 	}()

@@ -134,7 +134,7 @@ func open_archive(data []byte) *Archive {
 func contents(t *testing.T, a *Archive) (ans []string) {
 	t.Helper()
 	var entries []Entry
-	if err := a.List(func(e Entry) bool { entries = append(entries, e); return true }); err != nil {
+	if err := a.List(t.Context(), 0, func(e Entry) bool { entries = append(entries, e); return true }); err != nil {
 		t.Fatal(err)
 	}
 	for i, e := range entries {
@@ -143,7 +143,7 @@ func contents(t *testing.T, a *Archive) (ans []string) {
 			desc += " -> " + e.LinkTarget
 		}
 		if e.IsFile() {
-			r, err := a.Open(i)
+			r, err := a.Open(t.Context(), i, e.Name)
 			if err != nil {
 				desc += ": " + err.Error()
 			} else {
@@ -185,7 +185,7 @@ func TestArchiveContents(t *testing.T) {
 	}
 	for _, a := range []*Archive{a, open_archive(tar_data(t))} {
 		for _, n := range []int{-1, 100} {
-			if r, err := a.Open(n); err == nil {
+			if r, err := a.Open(t.Context(), n, "x"); err == nil {
 				r.Close()
 				t.Fatalf("opened an entry that does not exist: %d", n)
 			}
@@ -194,7 +194,7 @@ func TestArchiveContents(t *testing.T) {
 
 	// what is before the place where it is cut is listed
 	var names []string
-	err := open_archive(tar_data(t)[:700]).List(func(e Entry) bool { names = append(names, e.Name); return true })
+	err := open_archive(tar_data(t)[:700]).List(t.Context(), 0, func(e Entry) bool { names = append(names, e.Name); return true })
 	if err == nil || len(names) != 1 {
 		t.Fatalf("cut archive: %v %v", names, err)
 	}
@@ -205,7 +205,7 @@ func TestEncryptedZip(t *testing.T) {
 	// the flags in the header of the file, and in the directory
 	data[6] |= 1
 	data[bytes.Index(data, []byte("PK\x01\x02"))+8] |= 1
-	if _, err := open_archive(data).Open(0); !errors.Is(err, ErrEncrypted) {
+	if _, err := open_archive(data).Open(t.Context(), 0, "a"); !errors.Is(err, ErrEncrypted) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

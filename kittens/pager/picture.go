@@ -147,7 +147,13 @@ func decode_picture(data []byte) (*picture, error) {
 }
 
 // Decode the image in data, or render it if it is an SVG image
-func load_picture(data []byte, handling file_handling) (*picture, error) {
+func load_picture(data []byte, handling file_handling) (ans *picture, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			// the decoders are given data that can be anything
+			ans, err = nil, fmt.Errorf("it is corrupt: %v", r)
+		}
+	}()
 	if is_svg(data) {
 		return render_svg(data, handling.rsvg_convert)
 	}

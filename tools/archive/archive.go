@@ -8,6 +8,7 @@ package archive
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,9 +24,6 @@ import (
 )
 
 var _ = fmt.Print
-
-// The largest dictionary of a RAR archive, as it is kept in memory
-const max_rar_dictionary_size = 1 << 30
 
 // A file, or other thing, such as a folder, in an archive
 type Entry struct {
@@ -50,6 +48,13 @@ func DisplayName(name string) string {
 	return fmt.Sprintf("%X", name)
 }
 
+// The most entries that are listed, as all of them are kept in memory, and a
+// small compressed archive can have a huge number of them
+var max_entries = 1 << 20
+
+var ErrEncrypted = errors.New("it is encrypted")
+var ErrChanged = errors.New("the archive has changed since it was listed")
+
 // An archive. Its methods can be used by more than one goroutine at once.
 type Archive struct {
 	data io.ReaderAt
@@ -57,6 +62,8 @@ type Archive struct {
 	kind Type
 	path string
 	zip  func() (*zip.Reader, error)
+	// The entries of a RAR archive, see rar.go
+	rar func() ([]*rardecode.File, error)
 }
 
 // The archive in the data of the size, whose type is from Detect() or
@@ -72,6 +79,7 @@ func New(data io.ReaderAt, size int64, kind Type, path string) *Archive {
 		}
 		return r, err
 	})
+	ans.rar = sync.OnceValues(ans.list_rar)
 	return ans
 }
 
@@ -96,75 +104,106 @@ func (self tar_walker) next() (ans Entry, err error) {
 	return
 }
 
-type rar_walker struct {
-	*rardecode.Reader
-	io.Closer
+// Reads r until the context is cancelled, or there is no more left to read, if left is not negative
+type limited_reader struct {
+	io.Reader
+	ctx  context.Context
+	left int64
+	size int64
 }
 
-func (self rar_walker) next() (ans Entry, err error) {
-	h, err := self.Next()
-	if err != nil {
-		return
+func (self *limited_reader) Read(buf []byte) (n int, err error) {
+	if err = self.ctx.Err(); err != nil {
+		return 0, err
 	}
-	ans = Entry{Name: h.Name, Mode: h.Mode(), LinkTarget: h.LinkTarget, Encrypted: h.Encrypted}
-	if h.LinkType != 0 {
-		// it has no data of its own
-		ans.Mode |= fs.ModeIrregular
+	if self.left < 0 {
+		return self.Reader.Read(buf)
 	}
+	if self.left == 0 && len(buf) > 0 {
+		return 0, fmt.Errorf("only the first %d MiB of it were read", self.size>>20)
+	}
+	n, err = self.Reader.Read(buf[:min(int64(len(buf)), self.left)])
+	self.left -= int64(n)
 	return
 }
 
-func (self *Archive) walk() (walker, error) {
-	data := io.NewSectionReader(self.data, 0, self.size)
+// Go through the entries, until the context is cancelled, decompressing no
+// more than max_unpacked bytes, if it is not zero, to find them
+func (self *Archive) walk(ctx context.Context, max_unpacked int64) (walker, error) {
 	switch self.kind.Container {
 	case Tar:
+		data := io.NewSectionReader(self.data, 0, self.size)
 		if self.kind.Compression == Uncompressed {
 			// which seeks over the data of the entries
 			return tar_walker{tar.NewReader(data), io.NopCloser(nil)}, nil
 		}
-		r, err := Decompress(data, self.kind.Compression)
+		// what is read is also checked, as it can decompress to nothing
+		r, err := Decompress(&limited_reader{Reader: data, ctx: ctx, left: -1}, self.kind.Compression)
 		if err != nil {
 			return nil, err
 		}
-		return tar_walker{tar.NewReader(r), r}, nil
+		left := max_unpacked
+		if left <= 0 {
+			left = -1
+		}
+		return tar_walker{tar.NewReader(&limited_reader{Reader: r, ctx: ctx, left: left, size: max_unpacked}), r}, nil
 	case Rar:
-		opts := []rardecode.Option{rardecode.SkipCheck, rardecode.MaxDictionarySize(max_rar_dictionary_size)}
-		if self.path != "" {
-			r, err := rardecode.OpenReader(self.path, opts...)
-			if err != nil {
-				return nil, err
-			}
-			return rar_walker{&r.Reader, r}, nil
-		}
-		r, err := rardecode.NewReader(data, opts...)
-		if err != nil {
-			return nil, err
-		}
-		return rar_walker{r, io.NopCloser(nil)}, nil
+		return self.walk_rar(ctx, max_rar_dictionary_size)
 	}
 	return nil, fmt.Errorf("not an archive")
 }
 
 // Call add with each entry, in order, as soon as it is found, until it returns
-// false. The entries before the place where the archive is corrupt are found.
-func (self *Archive) List(add func(Entry) bool) error {
-	if self.kind.Container == Zip {
+// false, or the context is cancelled. The entries before the place where the
+// archive is corrupt are found. No more than max_unpacked bytes are
+// decompressed to find them, if it is not zero, after which there is an error,
+// as there is if there are too many entries.
+func (self *Archive) List(ctx context.Context, max_unpacked int64, add func(Entry) bool) error {
+	num := 0
+	// returns whether to go on, and the error, if not
+	found := func(e Entry) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if num >= max_entries {
+			return false, fmt.Errorf("only the first %d files in it are listed", max_entries)
+		}
+		num++
+		return add(e), nil
+	}
+	switch self.kind.Container {
+	case Zip:
 		r, err := self.zip()
 		if err != nil {
 			return err
 		}
 		for _, f := range r.File {
-			if !add(zip_entry(f)) {
-				break
+			if more, err := found(zip_entry(f)); !more {
+				return err
+			}
+		}
+		return nil
+	case Rar:
+		files, lerr := self.rar()
+		if lerr != nil {
+			return self.list_corrupt_rar(ctx, lerr, found)
+		}
+		for _, f := range files {
+			if more, err := found(rar_entry(&f.FileHeader)); !more {
+				return err
 			}
 		}
 		return nil
 	}
-	w, err := self.walk()
+	w, err := self.walk(ctx, max_unpacked)
 	if err != nil {
 		return err
 	}
 	defer w.Close()
+	return list_walker(w, found)
+}
+
+func list_walker(w walker, found func(Entry) (bool, error)) error {
 	for {
 		e, err := w.next()
 		if errors.Is(err, io.EOF) {
@@ -173,8 +212,8 @@ func (self *Archive) List(add func(Entry) bool) error {
 		if err != nil {
 			return err
 		}
-		if !add(e) {
-			return nil
+		if more, err := found(e); !more {
+			return err
 		}
 	}
 }
@@ -183,16 +222,16 @@ func zip_entry(f *zip.File) Entry {
 	return Entry{Name: f.Name, Mode: f.Mode(), Encrypted: f.Flags&1 != 0}
 }
 
-var ErrEncrypted = errors.New("it is encrypted")
-
 // Read the data of the entry with the number, counting from zero in the order
-// of List(). Only zip archives can go directly to it, in others all that is
+// of List(), and the name, until the context is cancelled. Archives other than
+// zip ones, and RAR ones that are not solid, cannot go directly to it, all that is
 // before it is read, and decompressed, first.
-func (self *Archive) Open(number int) (io.ReadCloser, error) {
+func (self *Archive) Open(ctx context.Context, number int, name string) (io.ReadCloser, error) {
 	if number < 0 {
 		return nil, fs.ErrNotExist
 	}
-	if self.kind.Container == Zip {
+	switch self.kind.Container {
+	case Zip:
 		r, err := self.zip()
 		if err != nil {
 			return nil, err
@@ -200,38 +239,99 @@ func (self *Archive) Open(number int) (io.ReadCloser, error) {
 		if number >= len(r.File) {
 			return nil, fs.ErrNotExist
 		}
-		if zip_entry(r.File[number]).Encrypted {
+		f := r.File[number]
+		if f.Name != name {
+			return nil, ErrChanged
+		}
+		if zip_entry(f).Encrypted {
 			return nil, ErrEncrypted
 		}
-		return r.File[number].Open()
+		return f.Open()
+	case Rar:
+		if files, err := self.rar(); err == nil {
+			if number >= len(files) {
+				return nil, fs.ErrNotExist
+			}
+			f := files[number]
+			if f.Name != name {
+				return nil, ErrChanged
+			}
+			if f.Encrypted {
+				return nil, ErrEncrypted
+			}
+			if !f.Solid {
+				return f.Open()
+			}
+		}
 	}
-	w, err := self.walk()
+	w, err := self.walk(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	files := make(map[string]int)
+	// The numbers of the entries with the data of the names, which are not
+	// links themselves, so that a chain of links is not followed one by one
+	targets := make(map[string]int)
 	for i := 0; ; i++ {
-		e, err := w.next()
-		switch {
-		case err == nil && i < number:
-			files[e.Name] = i
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		var e Entry
+		if e, err = w.next(); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = fs.ErrNotExist
+			}
+			break
+		}
+		target, has_target := i, true
+		if e.IsHardLink {
+			target, has_target = targets[e.LinkTarget]
+		}
+		if i < number {
+			if has_target {
+				targets[e.Name] = target
+			} else {
+				delete(targets, e.Name)
+			}
 			continue
-		case errors.Is(err, io.EOF):
-			err = fs.ErrNotExist
-		case err != nil:
+		}
+		switch {
+		case e.Name != name:
+			err = ErrChanged
 		case e.Encrypted:
 			err = ErrEncrypted
+		case !has_target:
+			err = fmt.Errorf("the file it is a link to, %s, is not in the archive", DisplayName(e.LinkTarget))
 		case e.IsHardLink:
 			w.Close()
-			if target, found := files[e.LinkTarget]; found {
-				return self.Open(target)
-			}
-			return nil, fmt.Errorf("the file it is a link to, %s, is not in the archive", DisplayName(e.LinkTarget))
+			return self.open_target(ctx, target)
 		default:
 			return w, nil
 		}
-		w.Close()
+		break
+	}
+	w.Close()
+	return nil, err
+}
+
+// Read the data of the entry of a tar archive with the number, which is not a hard link
+func (self *Archive) open_target(ctx context.Context, number int) (io.ReadCloser, error) {
+	w, err := self.walk(ctx, 0)
+	if err != nil {
 		return nil, err
+	}
+	for i := 0; ; i++ {
+		e, err := w.next()
+		if err == nil && i < number {
+			continue
+		}
+		if err == nil && e.IsHardLink || errors.Is(err, io.EOF) {
+			err = ErrChanged
+		}
+		if err != nil {
+			w.Close()
+			return nil, err
+		}
+		return w, nil
 	}
 }
 

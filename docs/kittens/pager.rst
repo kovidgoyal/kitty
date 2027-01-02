@@ -158,7 +158,9 @@ must be decompressed, which can take a while for large :program:`xz` and
 to the pager is shown once all of it is read.
 
 Other files compressed with these programs, such as :file:`some.log.gz`, are
-shown decompressed. No more than 1 GiB is unpacked from a file.
+shown decompressed. No more than 1 GiB is unpacked from a file, and no more than
+about a million files are listed. Going back with :kbd:`ctrl+t` from a file that is
+still being unpacked stops that.
 
 Use :opt:`kitten-pager.show_as` to show archives or compressed files as hex dumps instead.
 

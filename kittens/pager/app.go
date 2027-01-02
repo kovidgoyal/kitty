@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -232,6 +233,8 @@ type document struct {
 	input_path   string
 	input_opts   input_options
 	input_offset atomic.Int64
+	// Stops reading the input
+	cancel context.CancelFunc
 	// The listing the text is, if it is one of an archive or folder, see archive.go
 	listing atomic.Pointer[file_listing]
 	// Whether the input is shown as a hex dump, set before it is read
@@ -255,7 +258,7 @@ type document struct {
 
 // A document showing the source, whose view follows it, if follow is set
 func new_document(src *Source, name string, follow bool) *document {
-	ans := &document{src: src, view: NewView(src, follow), name: name, was_at_end: true, start_line: -1}
+	ans := &document{src: src, view: NewView(src, follow), name: name, was_at_end: true, start_line: -1, cancel: func() {}}
 	ans.input_offset.Store(-1)
 	return ans
 }

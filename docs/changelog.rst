@@ -213,6 +213,9 @@ Detailed list of changes
 
 - hints kitten: Find and draw matches in large amounts of text faster
 
+- choose-files kitten: Limit the memory and time used to preview maliciously
+  crafted archives
+
 - Kittens: Replace bidirectional control characters when showing file names and
   other untrusted text, so that they cannot be used to make names look like other names
 

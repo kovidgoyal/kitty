@@ -4,6 +4,7 @@ package pager
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -105,6 +106,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.disabled = disabled
+	in_opts.ctx, app.document.cancel = context.WithCancel(context.Background())
 	if opts.Role == "man" {
 		// the name of the page, to format it again when the window is resized, see man.go
 		app.show_man_pages(utils.IfElse(len(args) == 0, os.Getenv("MAN_PN"), ""))

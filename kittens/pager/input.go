@@ -4,6 +4,7 @@ package pager
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,8 @@ func was_truncated(f *os.File) (bool, error) {
 
 // How the input is read
 type input_options struct {
+	// Reading it ends when this is cancelled, nil to never, see context()
+	ctx context.Context
 	// Read a regular file forever, see read_input()
 	follow bool
 	// The text has the markers of launch --stdin-add-line-wrap-markers: every
@@ -107,6 +110,13 @@ type input_options struct {
 	// The decoders of the input as it is read, which keep what they need
 	// of one piece of it for the next, nil until it is read, see input_decoders
 	decoders *input_decoders
+}
+
+func (self *input_options) context() context.Context {
+	if self.ctx == nil {
+		return context.Background()
+	}
+	return self.ctx
 }
 
 // The decoders of the input of one document, see prepare_input()
@@ -169,7 +179,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 	if opts.live {
 		live = new_live_input()
 	}
-	for {
+	for opts.context().Err() == nil {
 		var data []byte
 		var eof bool
 		var rerr error
@@ -223,6 +233,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 			time.Sleep(poll_interval)
 		}
 	}
+	return nil
 }
 
 // Read some of f into buf, returning the data read, with the \r of wrap
@@ -284,12 +295,28 @@ func read_raw(f *os.File, buf []byte, ahead *read_ahead) (data []byte, eof bool,
 	return data, false, err
 }
 
+// The longest to wait for the start of what is unpacked, which can take forever, see read_start()
+var max_unpack_wait = time.Second
+
 // Read f into the source until it ends, or has more than rows lines, returning
-// whether it ended, see --quit-if-one-screen. The rest of f is read by
+// whether it ended, see --quit-if-one-screen. It is not waited for, if it is
+// unpacked and that takes long, so that the pager can show it as it comes. The rest of f is read by
 // read_input(), if it did not end.
 func read_start(f *os.File, src *Source, opts input_options, rows int) (ended bool, err error) {
 	buf := make([]byte, read_size)
+	deadline := time.Now().Add(max_unpack_wait)
 	for {
+		if len(opts.producers) > 0 && (opts.ahead == nil || len(opts.ahead.data) == 0) {
+			wait := time.Until(deadline)
+			if wait <= 0 {
+				return false, nil
+			}
+			if ready, err := poll_for_data(f, wait); err != nil && !errors.Is(err, unix.EINTR) {
+				return false, err
+			} else if !ready {
+				continue
+			}
+		}
 		data, eof, err := read_some(f, buf, opts)
 		if len(data) > 0 {
 			src.Feed(data)

@@ -4,6 +4,7 @@ package pager
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -92,11 +93,11 @@ func (self *file_listing) set_complete() {
 	self.changed.Broadcast()
 }
 
-// The entry with the number, waiting until it is found, false if there is none
-func (self *file_listing) wait_for_entry(number int) (ans archive.Entry, found bool) {
+// The entry with the number, waiting until it is found, false if there is none, or the context is cancelled
+func (self *file_listing) wait_for_entry(ctx context.Context, number int) (ans archive.Entry, found bool) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	for number >= len(self.entries) && !self.complete {
+	for number >= len(self.entries) && !self.complete && ctx.Err() == nil {
 		self.changed.Wait()
 	}
 	if number >= len(self.entries) {
@@ -126,9 +127,9 @@ func write_archive_entry(w io.Writer, e archive.Entry, number int) error {
 }
 
 // Write the lines of the entries of the archive as they are found
-func (self *file_listing) write_archive(w io.Writer) (err error) {
+func (self *file_listing) write_archive(ctx context.Context, w io.Writer) (err error) {
 	defer self.set_complete()
-	lerr := self.archive.List(func(e archive.Entry) bool {
+	lerr := self.archive.List(ctx, 0, func(e archive.Entry) bool {
 		err = write_archive_entry(w, e, self.add(e))
 		return err == nil
 	})
@@ -152,9 +153,14 @@ func is_in_archive_folder(name, folder string) bool {
 
 // Write the lines of the entries that are in the folder of the archive, with
 // their numbers in the listing of all of it, which can still be read
-func (self *file_listing) write_archive_folder(w io.Writer, folder string) error {
+func (self *file_listing) write_archive_folder(ctx context.Context, w io.Writer, folder string) error {
+	defer context.AfterFunc(ctx, func() {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		self.changed.Broadcast()
+	})()
 	for number := 0; ; number++ {
-		e, found := self.wait_for_entry(number)
+		e, found := self.wait_for_entry(ctx, number)
 		if !found {
 			return nil
 		}
@@ -171,21 +177,23 @@ type archive_entry struct {
 	// That of all of the archive
 	listing *file_listing
 	number  int
-	name    string
-	// The name of the folder in the archive, as it is there, empty for a file
-	folder string
+	// As it is in the archive, and as it is shown
+	raw_name, name string
+	is_folder      bool
 }
 
 // Start unpacking the data of the file, or listing the folder, which is then
 // to be read from what is returned, with the options
 func (self *archive_entry) read(opts *input_options) (*os.File, error) {
-	if self.folder != "" {
+	if self.is_folder {
 		opts.kind, opts.fallback_kind, opts.listing = kind_text, kind_text, self.listing
-		return opts.produce(func(w io.Writer) error { return self.listing.write_archive_folder(w, self.folder) })
+		return opts.produce(func(ctx context.Context, w io.Writer) error {
+			return self.listing.write_archive_folder(ctx, w, self.raw_name)
+		})
 	}
 	opts.is_file = true
-	return opts.produce(func(w io.Writer) error {
-		r, err := self.listing.archive.Open(self.number)
+	return opts.produce(func(ctx context.Context, w io.Writer) error {
+		r, err := self.listing.archive.Open(ctx, self.number, self.raw_name)
 		if err != nil {
 			return err
 		}
@@ -203,11 +211,15 @@ type producer struct {
 }
 
 type limited_writer struct {
+	ctx  context.Context
 	w    io.Writer
 	left int64
 }
 
 func (self *limited_writer) Write(data []byte) (n int, err error) {
+	if err = self.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if int64(len(data)) <= self.left {
 		n, err = self.w.Write(data)
 		self.left -= int64(n)
@@ -220,15 +232,17 @@ func (self *limited_writer) Write(data []byte) (n int, err error) {
 	return
 }
 
-// Call write in another goroutine, returning what its output can be read from
-func (self *input_options) produce(write func(io.Writer) error) (*os.File, error) {
+// Call write in another goroutine, returning what its output
+// can be read from, which ends when the context of the input is cancelled
+func (self *input_options) produce(write func(context.Context, io.Writer) error) (*os.File, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	p := &producer{done: make(chan struct{})}
 	self.producers = append(slices.Clone(self.producers), p)
-	out := &limited_writer{w, max_unpacked_size}
+	ctx := self.context()
+	out := &limited_writer{ctx, w, max_unpacked_size}
 	go func() {
 		defer close(p.done)
 		defer func() {
@@ -244,7 +258,7 @@ func (self *input_options) produce(write func(io.Writer) error) (*os.File, error
 				p.err = cerr
 			}
 		}()
-		p.err = write(out)
+		p.err = write(ctx, out)
 	}()
 	return r, nil
 }
@@ -258,6 +272,19 @@ func (self *input_options) producer_error() error {
 		}
 	}
 	return nil
+}
+
+// Reads until the context is cancelled, as what is read can decompress to nothing
+type cancellable_reader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (self cancellable_reader) Read(buf []byte) (int, error) {
+	if err := self.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return self.r.Read(buf)
 }
 
 // Reads the input, with what was read ahead of it
@@ -372,9 +399,9 @@ func (self *input_options) decompress(f *os.File) (*os.File, error) {
 		}
 		self.highlight = &named
 	}
-	return self.produce(func(w io.Writer) error {
+	return self.produce(func(ctx context.Context, w io.Writer) error {
 		defer f.Close()
-		r, err := archive.Decompress(in, t.Compression)
+		r, err := archive.Decompress(cancellable_reader{ctx, in}, t.Compression)
 		if err != nil {
 			return err
 		}
@@ -419,10 +446,8 @@ func (self *app) open_listed_file(url string) (opened bool, msg string, err erro
 		file, same = &shown_file{path: p}, fl.index_of_path(p)
 	} else {
 		name := archive.DisplayName(e.Name)
-		entry := &archive_entry{listing: listing, number: number, name: name}
-		if !e.IsFile() {
-			entry.folder = e.Name
-		} else if e.Encrypted {
+		entry := &archive_entry{listing: listing, number: number, raw_name: e.Name, name: name, is_folder: !e.IsFile()}
+		if e.IsFile() && e.Encrypted {
 			return true, "", fmt.Errorf("%s is encrypted", name)
 		}
 		file = &shown_file{entry: entry}
@@ -456,7 +481,9 @@ func (self *app) open_listed_file(url string) (opened bool, msg string, err erro
 
 // Go back from a file opened from the listing of an archive or folder to the
 // listing, and, with a count, from that to the one it was opened from, and so
-// on, returning whether the file shown was opened from a listing
+// on, returning whether the file shown was opened from a listing. If not all
+// of the file was read yet, reading it is stopped, and it is read again if it
+// is opened again, as reading some files never ends.
 func (self *app) back_to_listing(count int) (bool, error) {
 	fl := &self.files
 	at := fl.current
@@ -469,7 +496,15 @@ func (self *app) back_to_listing(count int) (bool, error) {
 	if at < 0 || at == fl.current {
 		return false, nil
 	}
-	return true, self.show_file(at)
+	file, unfinished := fl.files[fl.current], !self.following
+	if err := self.show_file(at); err != nil {
+		return true, err
+	}
+	if d := file.doc; unfinished && d != nil && !d.input_done.Load() {
+		d.cancel()
+		file.doc = nil
+	}
+	return true, nil
 }
 
 // Whether the cursor of cursor mode is on a file in the listing of an archive or folder

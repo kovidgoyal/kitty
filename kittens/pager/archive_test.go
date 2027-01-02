@@ -7,12 +7,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 var _ = fmt.Print
@@ -262,5 +264,74 @@ func TestShowArchivesAs(t *testing.T) {
 		if _, err := parse_show_as(bad); err == nil {
 			t.Fatalf("no error for: %s", bad)
 		}
+	}
+}
+
+// Going back from a file that is still unpacked stops that, and it is unpacked again when opened again
+//
+//kitty:race
+func TestStoppingUnpacking(t *testing.T) {
+	a, path := archive_app(t, "a.zip", test_zip(t, test_file{"a.txt", "x\n"}))
+	f := &shown_file{path: "slow", parent: a.files.files[0]}
+	a.files.files = append(a.files.files, f)
+	ctx, cancel := context.WithCancel(t.Context())
+	f.doc = a.new_document(NewSource(), "slow")
+	f.doc.cancel = cancel
+	a.files.current = 1
+	if err := a.show_document(f.doc); err != nil {
+		t.Fatal(err)
+	}
+	d := f.doc
+	stopped := make(chan struct{})
+	opts := input_options{ctx: ctx, kind: kind_text}
+	unpacked, err := opts.produce(func(ctx context.Context, w io.Writer) error {
+		defer close(stopped)
+		for {
+			if _, err := io.WriteString(w, "x\n"); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.start_reading(unpacked, opts)
+	press(t, a, "ctrl+t")
+	expect_shown(t, a, path, "a.txt\n")
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("it is still unpacked")
+	}
+	wait_until(t, a, "reading it ends", d.input_done.Load)
+	if f.doc != nil {
+		t.Fatal("the document with only some of the file is kept")
+	}
+	// one that is complete is kept
+	open_link(t, a, "archive-entry:0")
+	expect_shown(t, a, path+"::a.txt", "x\n")
+	d = a.document
+	press(t, a, "ctrl+t")
+	open_link(t, a, "archive-entry:0")
+	if a.document != d {
+		t.Fatal("a file that was read is read again")
+	}
+}
+
+// What takes long to unpack is not waited for with --quit-if-one-screen
+func TestSlowUnpackingAtStart(t *testing.T) {
+	defer func(orig time.Duration) { max_unpack_wait = orig }(max_unpack_wait)
+	max_unpack_wait = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	opts := input_options{ctx: ctx, kind: kind_text}
+	f, err := opts.produce(func(ctx context.Context, w io.Writer) error { <-ctx.Done(); return ctx.Err() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	defer cancel()
+	if ended, err := read_start(f, NewSource(), opts, 10); ended || err != nil {
+		t.Fatalf("waited for it to end: %v", err)
 	}
 }

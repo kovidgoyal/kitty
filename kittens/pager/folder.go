@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -75,7 +76,7 @@ func (self *file_listing) write_folder(w io.Writer, f *os.File) error {
 // Replace f, a folder, by its listing
 func (self *input_options) list_folder(f *os.File) (*os.File, error) {
 	listing := new_file_listing(nil, f.Name())
-	ans, err := self.produce(func(w io.Writer) error {
+	ans, err := self.produce(func(_ context.Context, w io.Writer) error {
 		defer f.Close()
 		return listing.write_folder(w, f)
 	})

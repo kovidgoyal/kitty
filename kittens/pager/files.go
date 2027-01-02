@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -96,6 +97,8 @@ func (self *app) show_file_at(i int, reload bool) error {
 		name = d.name // preserve --title
 	}
 	opts := self.file_opts.input
+	ctx, cancel := context.WithCancel(context.Background())
+	opts.ctx = ctx
 	var f *os.File
 	var err error
 	if file.entry == nil {
@@ -104,10 +107,12 @@ func (self *app) show_file_at(i int, reload bool) error {
 		f, err = file.entry.read(&opts)
 	}
 	if err != nil {
+		cancel()
 		self.message = err.Error()
 		return nil
 	}
 	if tty.IsTerminal(f.Fd()) {
+		cancel()
 		f.Close()
 		self.message = path + " is a terminal, not paging it"
 		return nil
@@ -116,6 +121,11 @@ func (self *app) show_file_at(i int, reload bool) error {
 	// only kitty gives the pager images, of the scrollback, which is STDIN
 	src.SetTerminalImages(false)
 	d := self.new_document(src, name)
+	d.cancel = cancel
+	if file.doc != nil {
+		// nothing more of it is shown, as it is replaced
+		file.doc.cancel()
+	}
 	if file.entry == nil {
 		d.input_path = path
 	} else {
@@ -124,6 +134,7 @@ func (self *app) show_file_at(i int, reload bool) error {
 	}
 	file.doc, fl.current = d, i
 	if err = self.show_document(d); err != nil {
+		cancel()
 		f.Close()
 		return err
 	}

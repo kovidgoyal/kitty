@@ -1,6 +1,7 @@
 package choose_files
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -40,6 +41,10 @@ type archive_preview struct {
 // blank separator line
 const max_archive_entries = 500
 
+// The most data of an archive that is decompressed to find its entries, as
+// previews are made without being asked for
+const max_archive_unpacked_size = 256 << 20
+
 // The names of the first entries in the archive, after a blank separator line,
 // those that could be read, if there is an error
 func list_archive(path string) (names []string, err error) {
@@ -53,7 +58,7 @@ func list_archive(path string) (names []string, err error) {
 	if err != nil {
 		return
 	}
-	err = archive.New(f, st.Size(), archive.Detect(f, st.Size()), path).List(func(e archive.Entry) bool {
+	err = archive.New(f, st.Size(), archive.Detect(f, st.Size()), path).List(context.Background(), max_archive_unpacked_size, func(e archive.Entry) bool {
 		names = append(names, archive.DisplayName(e.Name))
 		return len(names) < max_archive_entries
 	})
