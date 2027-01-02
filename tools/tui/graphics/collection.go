@@ -444,7 +444,7 @@ func (self *ImageCollection) transmit_rendering(lp *loop.Loop, r *rendering) {
 				gc.SetOverlaidFrame(uint64(frame.Compose_onto))
 			}
 			if frame.Replace {
-				gc.SetCompositionMode(Overwrite)
+				gc.SetBlendMode(Overwrite)
 			}
 			gc.SetLeftEdge(uint64(frame.Left)).SetTopEdge(uint64(frame.Top))
 		}

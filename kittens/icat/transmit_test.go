@@ -79,3 +79,14 @@ func TestPlaceCursorWithOversizedImage(t *testing.T) {
 		}
 	}
 }
+
+// Frames that replace pixels use the X key, C is only for composing frames
+func TestFrameBlending(t *testing.T) {
+	imgd := &image_data{image_id: 7}
+	for replace, expected := range map[bool]string{true: ",X=1,", false: ""} {
+		cmd := gc_for_image(imgd, 1, &image_frame{width: 1, height: 1, replace: replace}).AsAPC(nil)
+		if strings.Contains(cmd, "C=") || strings.Contains(cmd, "X=") != replace || !strings.Contains(cmd, expected) {
+			t.Fatalf("replace: %v: %q", replace, cmd)
+		}
+	}
+}

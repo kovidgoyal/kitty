@@ -192,6 +192,9 @@ Detailed list of changes
 
 - unicode-input kitten: Open and search for characters by name faster
 
+- icat, diff and choose-files kittens: Fix animations with frames that replace
+  pixels with transparent ones being drawn incorrectly
+
 - pager kitten: Show files that are images, such as PNG and JPEG, :ref:`as
   images <pager_image_files>`, including animations, and other binary files as :ref:`hex dumps
   <pager_binary_files>`, see :opt:`kitten-pager.show_as`

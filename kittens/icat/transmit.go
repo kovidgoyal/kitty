@@ -73,7 +73,7 @@ func gc_for_image(imgd *image_data, frame_num int, frame *image_frame) *graphics
 	} else {
 		gc.SetAction(graphics.GRT_action_frame)
 		gc.SetGap(int32(frame.delay_ms))
-		gc.SetCompositionMode(utils.IfElse(frame.replace, graphics.Overwrite, graphics.AlphaBlend))
+		gc.SetBlendMode(utils.IfElse(frame.replace, graphics.Overwrite, graphics.AlphaBlend))
 		if frame.compose_onto > 0 {
 			gc.SetOverlaidFrame(uint64(frame.compose_onto))
 		}
