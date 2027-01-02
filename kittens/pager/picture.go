@@ -166,6 +166,9 @@ func read_picture(f *os.File, handling file_handling) (*picture, error) {
 	if r == nil {
 		return nil, fmt.Errorf("it is not a regular file")
 	}
+	if r.Size() > max_stream_picture_size {
+		return nil, fmt.Errorf("it is larger than %d MiB", max_stream_picture_size>>20)
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err

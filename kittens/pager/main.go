@@ -63,10 +63,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 	} else {
 		if input_file, err = os.Open(args[0]); err != nil {
-			return 1, err
+			return 1, cli.UntrustedError{Err: err}
 		}
 		if tty.IsTerminal(input_file.Fd()) {
-			return 1, fmt.Errorf("%s is a terminal not paging it", args[0])
+			return 1, cli.UntrustedError{Err: fmt.Errorf("%s is a terminal not paging it", args[0])}
 		}
 		name = args[0]
 	}
@@ -90,7 +90,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
 	// it is checked when the config is loaded, see load_config()
 	in_opts.handling, _ = parse_show_as(conf.Show_as)
-	in_opts.handling.other_volumes = disabled&feature_examine == 0
+	in_opts.handling.other_files = disabled&feature_examine == 0
 	if syntax == "" && disabled&feature_lessopen == 0 {
 		// SVG images are text when the language to highlight text in is given
 		in_opts.handling.rsvg_convert = find_rsvg_convert()
@@ -157,7 +157,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 				// its lines, and its tabs are kept
 				_, err = src.WriteTo(os.Stdout)
 			}
-			return utils.IfElse(err == nil, 0, 1), err
+			if err != nil {
+				return 1, cli.UntrustedError{Err: err}
+			}
+			return 0, nil
 		}
 	}
 	if len(args) > 0 {
@@ -258,7 +261,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return 1, nil
 	}
 	if e := app.input_error.Load(); e != nil {
-		return 1, *e
+		// it can have the names of files
+		return 1, cli.UntrustedError{Err: *e}
 	}
 	if opts.DumpOnExit != "none" {
 		if err = app.dump(opts.DumpOnExit == "full", os.Stdout); err != nil {

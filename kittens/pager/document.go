@@ -33,6 +33,11 @@ func (self *app) show_document(d *document) error {
 	self.stop_following()
 	self.clear_selection()
 	self.visual, self.hints, self.jump = nil, nil, nil
+	// They are of the old document. The releases are kept, as otherwise their
+	// clicks would open what is at their position now, see clicked_link()
+	for i := range self.released_links {
+		self.released_links[i].link = row_link{}
+	}
 	// the images shown are those of the old source
 	self.images.reset(self.term)
 	self.virtual_sent = 0

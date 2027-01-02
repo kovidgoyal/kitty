@@ -55,8 +55,9 @@ type file_handling struct {
 	binary file_kind
 	// The kinds for archives, and for other compressed files
 	archive, compressed file_kind
-	// Whether the other files of a RAR archive that is split into many can be read
-	other_volumes bool
+	// Whether files other than those given can be used: the other files of a
+	// RAR archive that is split into many, and the targets of links in folders
+	other_files bool
 	// The path to the program that renders SVG images, empty to show them as text, see svg.go
 	rsvg_convert string
 }
@@ -190,6 +191,47 @@ func unread_part(f *os.File) *io.SectionReader {
 	return io.NewSectionReader(f, pos, max(0, st.Size()-pos))
 }
 
+// The most that is read of a file to find the size of the image it is, as what
+// comes before that can be as large as the file
+const max_image_header_size = 16 << 20
+
+// Reads no more than left bytes
+type header_reader struct {
+	*io.SectionReader
+	left int
+}
+
+func (self *header_reader) ReadAt(buf []byte, pos int64) (n int, err error) {
+	if len(buf) > self.left {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n, err = self.SectionReader.ReadAt(buf, pos)
+	self.left -= n
+	return
+}
+
+// It has this so that image.DecodeConfig() does not hide ReadAt()
+func (self *header_reader) Peek(n int) ([]byte, error) {
+	pos, err := self.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, n)
+	n, err = self.ReadAt(buf, pos)
+	return buf[:n], err
+}
+
+// The format of the image in r, whose start is head, an error if it is not one
+func image_format_in(r *io.SectionReader, head []byte) (format string, err error) {
+	var in io.Reader = io.NewSectionReader(r, 0, max_image_header_size)
+	if bytes.HasPrefix(head, []byte("II*\x00")) || bytes.HasPrefix(head, []byte("MM\x00*")) {
+		// the header of a TIFF image can be anywhere in it
+		in = &header_reader{io.NewSectionReader(r, 0, r.Size()), max_image_header_size}
+	}
+	_, format, err = image.DecodeConfig(in)
+	return
+}
+
 // What to show what is not read yet of f as, and what to show it as instead
 // if that is an image that cannot be shown, see also file_handling.kind_of_image().
 // What is not a regular file is text, as its data cannot be looked at without reading it, for that see stream_kind.go. The position in f does not change.
@@ -206,7 +248,7 @@ func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind)
 	}
 	head = head[:n]
 	binary := is_binary(head)
-	if _, format, err := image.DecodeConfig(r); err == nil {
+	if format, err := image_format_in(r, head); err == nil {
 		return handling.kind_of_image(format, !binary), utils.IfElse(binary, handling.binary, kind_text)
 	}
 	if (is_gzip(head) || !is_binary_file_data(head)) && is_svg(head) {

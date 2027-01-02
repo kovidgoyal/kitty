@@ -108,9 +108,10 @@ func Decompress(r io.Reader, c Compression) (io.ReadCloser, error) {
 	return io.NopCloser(r), nil
 }
 
-// What the size bytes of data are
+// What the size bytes of data are. Only the start of them is looked at, as
+// there can be any amount of compressed data that decompresses to nothing.
 func Detect(data io.ReaderAt, size int64) Type {
-	ans, _ := detect(io.NewSectionReader(data, 0, size), true)
+	ans, _ := detect(io.NewSectionReader(data, 0, min(size, max_detect_size)), size <= max_detect_size)
 	return ans
 }
 

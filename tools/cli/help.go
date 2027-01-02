@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,10 +24,24 @@ import (
 
 var _ = fmt.Print
 
+// An error whose text can have things, such as the names of files, that are
+// not trusted, so it is shown on a single line, without the markup in it
+type UntrustedError struct{ Err error }
+
+func (self UntrustedError) Error() string { return self.Err.Error() }
+func (self UntrustedError) Unwrap() error { return self.Err }
+
+func error_text(err error, formatter *markup.Context) string {
+	var u UntrustedError
+	if errors.As(err, &u) {
+		return utils.SanitizeName(err.Error())
+	}
+	return formatter.Prettify(utils.SanitizeText(err.Error()))
+}
+
 func ShowError(err error) {
 	formatter := markup.New(tty.IsTerminal(os.Stderr.Fd()))
-	msg := formatter.Prettify(utils.SanitizeText(err.Error()))
-	fmt.Fprintln(os.Stderr, formatter.Err("Error")+":", msg)
+	fmt.Fprintln(os.Stderr, formatter.Err("Error")+":", error_text(err, formatter))
 }
 
 func (self *Command) version_string(formatter *markup.Context) string {

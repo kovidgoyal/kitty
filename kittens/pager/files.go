@@ -5,6 +5,7 @@ package pager
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"slices"
@@ -102,7 +103,13 @@ func (self *app) show_file_at(i int, reload bool) error {
 	var f *os.File
 	var err error
 	if file.entry == nil {
-		f, err = os.Open(path)
+		// in this thread, so it must not wait, see wait_for_writer()
+		var mode fs.FileMode
+		if f, mode, err = utils.OpenWithoutBlocking(path); err == nil && file.parent != nil && !can_open_type(mode) {
+			// it was replaced since it was listed
+			f.Close()
+			err = not_openable(path)
+		}
 	} else {
 		f, err = file.entry.read(&opts)
 	}

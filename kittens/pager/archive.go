@@ -58,6 +58,8 @@ type file_listing struct {
 	entries []archive.Entry
 	// Whether there are no more to find
 	complete bool
+	// Why there are entries that were not found, if so, once it is complete
+	err error
 	// Signalled when the above change, uses lock
 	changed *sync.Cond
 }
@@ -86,24 +88,28 @@ func (self *file_listing) add(e archive.Entry) int {
 	return len(self.entries) - 1
 }
 
-func (self *file_listing) set_complete() {
+func (self *file_listing) set_complete(err error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	self.complete = true
+	self.complete, self.err = true, err
 	self.changed.Broadcast()
 }
 
-// The entry with the number, waiting until it is found, false if there is none, or the context is cancelled
-func (self *file_listing) wait_for_entry(ctx context.Context, number int) (ans archive.Entry, found bool) {
+// The entry with the number, waiting until it is found, false if there is
+// none, or the context is cancelled, with the error, if not all were found
+func (self *file_listing) wait_for_entry(ctx context.Context, number int) (ans archive.Entry, found bool, err error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	for number >= len(self.entries) && !self.complete && ctx.Err() == nil {
 		self.changed.Wait()
 	}
 	if number >= len(self.entries) {
+		if err = ctx.Err(); err == nil {
+			err = self.err
+		}
 		return
 	}
-	return self.entries[number], true
+	return self.entries[number], true, nil
 }
 
 // Write the line of an entry, a link to open it with, if it can be opened
@@ -128,15 +134,20 @@ func write_archive_entry(w io.Writer, e archive.Entry, number int) error {
 
 // Write the lines of the entries of the archive as they are found
 func (self *file_listing) write_archive(ctx context.Context, w io.Writer) (err error) {
-	defer self.set_complete()
+	// what it is if finding the entries panics, see produce()
+	result := fmt.Errorf("the archive is corrupt")
+	defer func() { self.set_complete(result) }()
 	lerr := self.archive.List(ctx, 0, func(e archive.Entry) bool {
 		err = write_archive_entry(w, e, self.add(e))
 		return err == nil
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		err = lerr
 	}
-	return lerr
+	if result = err; errors.Is(err, context.Canceled) {
+		result = fmt.Errorf("listing the archive was stopped, open it again")
+	}
+	return err
 }
 
 // Whether the name of an entry of an archive is that of something in the folder, at any depth
@@ -160,9 +171,9 @@ func (self *file_listing) write_archive_folder(ctx context.Context, w io.Writer,
 		self.changed.Broadcast()
 	})()
 	for number := 0; ; number++ {
-		e, found := self.wait_for_entry(ctx, number)
+		e, found, err := self.wait_for_entry(ctx, number)
 		if !found {
-			return nil
+			return err
 		}
 		if is_in_archive_folder(e.Name, folder) {
 			if err := write_archive_entry(w, e, number); err != nil {
@@ -357,7 +368,7 @@ func (self *input_options) list_archive(f *os.File) (*os.File, error) {
 	if r != nil {
 		// it stays open, to read the files in it, until it is not used any more
 		data, size = r, r.Size()
-		if self.handling.other_volumes {
+		if self.handling.other_files {
 			archive_path = f.Name()
 		}
 	} else {
@@ -438,6 +449,9 @@ func (self *app) open_listed_file(url string) (opened bool, msg string, err erro
 	if listing.archive == nil {
 		if self.is_disabled(feature_examine) {
 			return true, self.message, nil
+		}
+		if listing.folder == "" {
+			return true, "", fmt.Errorf("The path of the folder is not known")
 		}
 		p := path_in_folder(listing.folder, e.Name)
 		if err = check_can_open(p); err != nil {

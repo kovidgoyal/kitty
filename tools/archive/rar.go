@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"github.com/nwaples/rardecode/v2"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -55,12 +56,15 @@ func (self rar_volumes) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
 	// opening something such as a FIFO can wait forever
-	if st, err := os.Stat(name); err != nil {
+	f, mode, err := utils.OpenWithoutBlocking(name)
+	if err != nil {
 		return nil, err
-	} else if !st.Mode().IsRegular() {
+	}
+	if !mode.IsRegular() {
+		f.Close()
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
-	return os.Open(name)
+	return f, nil
 }
 
 // The name to open the archive with, and the options to do it with

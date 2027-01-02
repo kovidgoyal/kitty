@@ -323,6 +323,7 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
 	go func() {
+		wait_for_writer(f, opts.context())
 		f := opts.unpack(f)
 		if opts.unpack_err != nil {
 			d.background_error.Store(&opts.unpack_err)

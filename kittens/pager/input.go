@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 
@@ -47,6 +48,21 @@ func poll_for_data(f *os.File, timeout time.Duration) (ready bool, err error) {
 		err = cerr
 	}
 	return n > 0, err
+}
+
+// If f is a FIFO, wait until it was opened for writing, as it can be opened
+// before that, see utils.OpenWithoutBlocking(), or the context is cancelled
+func wait_for_writer(f *os.File, ctx context.Context) {
+	if st, err := f.Stat(); err != nil || st.Mode()&fs.ModeNamedPipe == 0 {
+		return
+	}
+	for ctx.Err() == nil {
+		// until then there is nothing to poll for, not even that it is at its end
+		if ready, err := poll_for_data(f, poll_interval); ready || (err != nil && !errors.Is(err, unix.EINTR)) {
+			// an error is reported when it is read
+			return
+		}
+	}
 }
 
 // Whether the regular file f is now shorter than what was read of it. The size

@@ -179,7 +179,8 @@ opened in the same way as the files in :ref:`archives <pager_archives>`, with
     kitten pager some-folder
 
 Only files and folders, and symbolic links to them, can be opened from the list,
-not things such as named pipes and devices. In :ref:`secure mode
+not things such as named pipes and devices. No more than about a million of the
+files in a folder are listed. In :ref:`secure mode
 <pager_secure_mode>` the list is shown, but nothing in it can be opened, unless
 :code:`examine` is allowed.
 

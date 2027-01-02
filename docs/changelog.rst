@@ -206,7 +206,10 @@ Detailed list of changes
   show other compressed files decompressed. Folders are shown as lists too
 
 - pager kitten: Fix file names being able to inject escape codes into the
-  terminal via the status line
+  terminal via the status line, and, when the shell is fish, run commands via the
+  :code:`%` in shell commands
+
+- pager kitten: Fix large sparse files and named pipes being able to hang it
 
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster
