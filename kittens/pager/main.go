@@ -89,6 +89,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
 	// it is checked when the config is loaded, see load_config()
 	in_opts.handling, _ = parse_show_as(conf.Show_as)
+	if syntax == "" && disabled&feature_lessopen == 0 {
+		// SVG images are text when the language to highlight text in is given
+		in_opts.handling.rsvg_convert = find_rsvg_convert()
+	}
 	if opts.Role != "pager" || opts.WrapMarkers || opts.LiveInput {
 		// the text of a screen or a man page
 		in_opts.kind = kind_text

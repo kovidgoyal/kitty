@@ -82,7 +82,7 @@ func TestStreamKind(t *testing.T) {
 	}
 	// every format that can be decoded is detected
 	for _, format := range image_format_names {
-		found := false
+		found := format == svg_format
 		for _, s := range image_signatures {
 			found = found || s.format == format
 		}

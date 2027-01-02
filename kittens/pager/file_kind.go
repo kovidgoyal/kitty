@@ -36,10 +36,10 @@ const (
 // The names of the kinds in the show_as option
 var file_kind_names = map[string]file_kind{"image": kind_picture, "hex": kind_hex, "text": kind_text}
 
-// The image formats that can be decoded, by their names in the show_as option
+// The image formats that can be shown, by their names in the show_as option
 var image_format_names = map[string]string{
 	"png": "png", "jpeg": "jpeg", "jpg": "jpeg", "gif": "gif", "webp": "webp", "jxl": "jxl", "tiff": "tiff", "tif": "tiff",
-	"bmp": "bmp", "pbm": "pbm", "pgm": "pgm", "ppm": "ppm", "pam": "pam"}
+	"bmp": "bmp", "pbm": "pbm", "pgm": "pgm", "ppm": "ppm", "pam": "pam", "svg": svg_format}
 
 // What to show files as, see the show_as option
 type file_handling struct {
@@ -48,6 +48,21 @@ type file_handling struct {
 	images  file_kind
 	// The kind for other binary files
 	binary file_kind
+	// The path to the program that renders SVG images, empty to show them as text, see svg.go
+	rsvg_convert string
+}
+
+// What to show an image of the format as. Images in text formats are text,
+// unless the handling is for their format, or they are SVG images that can be rendered.
+func (self file_handling) kind_of_image(format string, is_text bool) file_kind {
+	kind, by_name := self.formats[format]
+	if !by_name {
+		kind = utils.IfElse(is_text && format != svg_format, kind_text, self.images)
+	}
+	if kind == kind_picture && format == svg_format && self.rsvg_convert == "" {
+		return kind_text
+	}
+	return kind
 }
 
 // Parse the value of the show_as option, what it does not have is as by default
@@ -137,9 +152,8 @@ func unread_part(f *os.File) *io.SectionReader {
 }
 
 // What to show what is not read yet of f as, and what to show it as instead
-// if that is an image that cannot be shown. Images in text formats are text,
-// unless the handling is for their format. What is not a regular file is text, as its data cannot be looked at
-// without reading it, for that see stream_kind.go. The position in f does not change.
+// if that is an image that cannot be shown, see also file_handling.kind_of_image().
+// What is not a regular file is text, as its data cannot be looked at without reading it, for that see stream_kind.go. The position in f does not change.
 func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind) {
 	r := unread_part(f)
 	if r == nil {
@@ -154,16 +168,13 @@ func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind)
 	head = head[:n]
 	binary := is_binary(head)
 	if _, format, err := image.DecodeConfig(r); err == nil {
-		fallback = utils.IfElse(binary, handling.binary, kind_text)
-		if kind, ok := handling.formats[format]; ok {
-			return kind, fallback
-		}
-		if binary {
-			return handling.images, fallback
-		}
+		return handling.kind_of_image(format, !binary), utils.IfElse(binary, handling.binary, kind_text)
 	}
 	if is_binary_file_data(head) {
 		return handling.binary, handling.binary
+	}
+	if is_svg(head) {
+		return handling.kind_of_image(svg_format, true), kind_text
 	}
 	return kind_text, kind_text
 }

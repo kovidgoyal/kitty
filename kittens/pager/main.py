@@ -151,7 +151,7 @@ What to show image files, and other :ref:`binary files <pager_binary_files>`, as
 A space separated list of the name of a format, followed by a colon and one of
 :code:`image`, :code:`hex`, for a hex dump, or :code:`text`. The formats are
 :code:`png`, :code:`jpeg`, :code:`gif`, :code:`webp`, :code:`jxl`, :code:`tiff`,
-:code:`bmp`, :code:`pbm`, :code:`pgm`, :code:`ppm` and :code:`pam`. :code:`*` is
+:code:`bmp`, :code:`pbm`, :code:`pgm`, :code:`ppm`, :code:`pam` and :code:`svg`. :code:`*` is
 all image formats that are not in the list, and :code:`binary` all binary files
 that are not images, which cannot be shown as :code:`image`. What is not in the
 list is shown as it is by default. For example, to show GIF files as hex dumps
@@ -160,7 +160,9 @@ and other binary files as text::
     show_as gif:hex binary:text
 
 Images in the text variants of :code:`pbm`, :code:`pgm` and :code:`ppm` are shown
-as text, unless the format is in the list by name. To see the data of an
+as text, unless the format is in the list by name. SVG images can be shown as
+:code:`image` only if the :program:`rsvg-convert` program is installed, otherwise
+they are shown as text, use :code:`svg:text` to always show them as text. To see the data of an
 image once, use :option:`--override <kitty +kitten pager --override>`, as in
 :code:`kitten pager -o 'show_as=*:hex' image.png`.
 """,

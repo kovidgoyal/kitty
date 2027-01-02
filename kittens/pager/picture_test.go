@@ -82,7 +82,7 @@ func TestPictureDetection(t *testing.T) {
 		if c.expected == "" {
 			continue
 		}
-		p, err := read_picture(f)
+		p, err := read_picture(f, file_handling{})
 		if err != nil {
 			t.Fatalf("%s: %s", c.name, err)
 		}
@@ -241,7 +241,7 @@ func TestPictureInput(t *testing.T) {
 		a := new_test_app(t, NewSource(), false)
 		f := open_data(t, c.data)
 		done := make(chan bool)
-		go func() { done <- a.read_picture_input(f, a.document, nil) }()
+		go func() { done <- a.read_picture_input(f, a.document, input_options{}) }()
 		if c.reply != "" {
 			gc := graphics.GraphicsCommandFromAPC(fmt.Appendf(nil, "Gi=%d;%s", graphics_query_id, c.reply))
 			if gc == nil {

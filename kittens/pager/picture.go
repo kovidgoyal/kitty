@@ -27,7 +27,7 @@ var _ = fmt.Print
 // text is only as many blank lines as the picture takes up rows, so that it is
 // scrolled as text is, see View.layout_picture(). When lines are wrapped the
 // picture is scaled down to fit in the window, otherwise it is shown at its full
-// size. For those that are animations see animation.go.
+// size. For those that are animations see animation.go, and for SVG images svg.go.
 
 // The largest width and height of an image in the graphics protocol of kitty
 const max_picture_dimension = 10000
@@ -146,8 +146,16 @@ func decode_picture(data []byte) (*picture, error) {
 	return ans, nil
 }
 
+// Decode the image in data, or render it if it is an SVG image
+func load_picture(data []byte, handling file_handling) (*picture, error) {
+	if is_svg(data) {
+		return render_svg(data, handling.rsvg_convert)
+	}
+	return decode_picture(data)
+}
+
 // Read what is not read yet of f, which is a picture, see file_kind.go
-func read_picture(f *os.File) (*picture, error) {
+func read_picture(f *os.File, handling file_handling) (*picture, error) {
 	r := unread_part(f)
 	if r == nil {
 		return nil, fmt.Errorf("it is not a regular file")
@@ -156,7 +164,7 @@ func read_picture(f *os.File) (*picture, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decode_picture(data)
+	return load_picture(data, handling)
 }
 
 // The size of the picture halved level times
@@ -301,7 +309,7 @@ func (self *View) picture_shown() []shown_image {
 // Read the input of the document as a picture, called by the goroutine
 // reading it, with f, which is not read if false is returned, as it is then to
 // be shown as its fallback_kind
-func (self *app) read_picture_input(f *os.File, d *document, ahead *read_ahead) bool {
+func (self *app) read_picture_input(f *os.File, d *document, opts input_options) bool {
 	// the terminal tells whether it can show it
 	<-self.graphics_known
 	if !self.graphics_supported {
@@ -309,13 +317,13 @@ func (self *app) read_picture_input(f *os.File, d *document, ahead *read_ahead) 
 	}
 	var p *picture
 	var err error
-	if ahead == nil {
-		p, err = read_picture(f)
+	d.reading_picture.Store(true)
+	if opts.ahead == nil {
+		p, err = read_picture(f, opts.handling)
 	} else {
-		d.reading_picture.Store(true)
-		p, err = ahead.read_picture(f)
-		d.reading_picture.Store(false)
+		p, err = opts.ahead.read_picture(f, opts.handling)
 	}
+	d.reading_picture.Store(false)
 	if err != nil {
 		err = fmt.Errorf("Could not show the image: %w", err)
 		d.background_error.Store(&err)

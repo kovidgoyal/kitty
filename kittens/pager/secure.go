@@ -33,12 +33,14 @@ const (
 	// geninclude in pager.conf and kitty.conf runs programs, they are to the
 	// pager what lesskey files are to less
 	feature_lesskey
+	// rsvg-convert is run to render SVG images, as less runs the program of
+	// LESSOPEN to show files that are not text
+	feature_lessopen
 	// The features of less that the pager does not have, which can be named
 	// in LESSSECURE_ALLOW, so that the value less uses works for the pager
 	feature_edit
 	feature_glob
 	feature_history
-	feature_lessopen
 	feature_tags
 )
 

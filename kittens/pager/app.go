@@ -233,7 +233,7 @@ type document struct {
 	input_offset atomic.Int64
 	// Whether the input is shown as a hex dump, set before it is read
 	hex_dumped atomic.Bool
-	// Whether the input is a picture that is still read from a stream, of which nothing is shown until its end
+	// Whether the input is a picture that is still read or rendered, of which nothing is shown until that is done
 	reading_picture atomic.Bool
 	// Whether the file of the input, if it was read again for F, is still
 	// read at its end, see follow.go
@@ -322,7 +322,7 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 			opts.decoders = new_input_decoders(opts)
 		}
 		if opts.kind == kind_picture {
-			if self.read_picture_input(f, d, opts.ahead) {
+			if self.read_picture_input(f, d, opts) {
 				self.on_input_changed(d)
 				self.input_finished(d, f.Close())
 				return

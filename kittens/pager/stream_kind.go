@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"golang.org/x/sys/unix"
 )
 
@@ -78,7 +79,13 @@ func image_format_of(data []byte) (format string, is_text, is_partial bool) {
 		magic := string(m[1]) + string(m[2])
 		return netpbm_formats[magic], strings.Contains("P1 P2 P3", magic), false
 	}
-	return "", false, is_partial || partial_netpbm_header.Match(data)
+	root, is_partial_svg := svg_root(data[:min(len(data), sniff_size)])
+	if root != nil {
+		return svg_format, true, false
+	}
+	// waiting for more binary data has no timeout, see kind_of_stream()
+	is_partial_svg = is_partial_svg && !is_binary(data)
+	return "", false, is_partial || is_partial_svg || partial_netpbm_header.Match(data)
 }
 
 // The fraction of the bytes of the data of a stream that are NUL, above
@@ -143,16 +150,7 @@ func (self *read_ahead) kind_of_stream(f *os.File, handling file_handling) (kind
 		format, is_text, is_partial = image_format_of(self.data)
 	}
 	if format != "" {
-		how, by_name := handling.formats[format]
-		switch {
-		case is_text && by_name:
-			return how, kind_text
-		case is_text:
-			return kind_text, kind_text
-		case by_name:
-			return how, handling.binary
-		}
-		return handling.images, handling.binary
+		return handling.kind_of_image(format, is_text), utils.IfElse(is_text, kind_text, handling.binary)
 	}
 	if is_binary_stream_data(self.data[:min(len(self.data), sniff_size)]) {
 		return handling.binary, handling.binary
@@ -161,7 +159,7 @@ func (self *read_ahead) kind_of_stream(f *os.File, handling file_handling) (kind
 }
 
 // Read all of the stream, which is a picture. What was read is kept if it cannot be shown.
-func (self *read_ahead) read_picture(f *os.File) (*picture, error) {
+func (self *read_ahead) read_picture(f *os.File, handling file_handling) (*picture, error) {
 	buf := make([]byte, read_size)
 	for more := !self.complete; more; {
 		var err error
@@ -172,7 +170,7 @@ func (self *read_ahead) read_picture(f *os.File) (*picture, error) {
 			return nil, fmt.Errorf("it is larger than %d MiB", max_stream_picture_size>>20)
 		}
 	}
-	ans, err := decode_picture(self.data)
+	ans, err := load_picture(self.data, handling)
 	if err == nil {
 		self.data = nil
 	}

@@ -52,13 +52,13 @@ func TestShowAs(t *testing.T) {
 			t.Fatalf("%q: %d %d instead of %d %d", c.show_as, kind, fallback, c.kind, c.fallback)
 		}
 	}
-	for _, bad := range []string{"png", "png:", "png:jpeg", "svg:image", "binary:image", ":hex"} {
+	for _, bad := range []string{"png", "png:", "png:jpeg", "binary:image", ":hex"} {
 		if _, err := parse_show_as(bad); err == nil {
 			t.Fatalf("no error for: %q", bad)
 		}
 	}
 	// every format that can be decoded has a name
-	for _, format := range []string{"png", "jpeg", "gif", "webp", "jxl", "tiff", "bmp", "pbm", "pgm", "ppm", "pam"} {
+	for _, format := range []string{"png", "jpeg", "gif", "webp", "jxl", "tiff", "bmp", "pbm", "pgm", "ppm", "pam", "svg"} {
 		if image_format_names[format] != format {
 			t.Fatalf("no name for: %s", format)
 		}

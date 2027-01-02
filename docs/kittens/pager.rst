@@ -39,7 +39,7 @@ Some of its features:
   :opt:`scrollback_pager` of kitty, those of the scrollback
 
 * Show image files, such as PNG, JPEG, GIF, WebP, JPEG XL, TIFF and BMP, as
-  :ref:`images <pager_image_files>`, playing animations, in terminals that support the
+  :ref:`images <pager_image_files>`, playing animations, and SVG, if :program:`rsvg-convert` is installed, in terminals that support the
   :doc:`graphics protocol </graphics-protocol>`
 
 * Show other binary files as :ref:`hex dumps <pager_binary_files>`
@@ -111,11 +111,15 @@ text switches between wrapping and cutting lines, to see the image at its full
 size, scrolling it as text is scrolled, and again to go back. Use
 :option:`--chop-long-lines <kitty +kitten pager --chop-long-lines>` to start at
 full size. Saving, with :kbd:`s`, saves a copy of the image file. Animations are
-played, in a loop. Images in text formats, such as SVG, are shown as
-text. Images can also be piped to the pager, they are shown once all of their data
+played, in a loop. Images can also be piped to the pager, they are shown once all of their data
 is read::
 
     git show HEAD:logo.png | kitten pager
+
+SVG images are shown as images if the :program:`rsvg-convert` program, from
+`librsvg <https://gitlab.gnome.org/GNOME/librsvg>`__, is installed, otherwise, or
+with :option:`--syntax=xml <kitty +kitten pager --syntax>`, as text, with its
+syntax highlighted. Other files that an SVG image refers to are not loaded.
 
 Use :opt:`kitten-pager.show_as` to
 show some, or all, image formats as hex dumps or text instead.
@@ -360,6 +364,10 @@ message instead, and are not listed in the help. The features, with the names :p
     Opening hyperlinks with the program of :option:`--open-link-with <kitty
     +kitten pager --open-link-with>`, they are opened by asking the terminal to
     open them instead
+
+``lessopen``
+    Running :program:`rsvg-convert` to show SVG images, they are shown as text
+    instead, see :ref:`pager_image_files`
 
 ``lesskey``
     Running programs with :code:`geninclude` in :file:`pager.conf`,
