@@ -75,10 +75,14 @@ func TestTokenTypeForCapture(t *testing.T) {
 
 func TestLanguageDetection(t *testing.T) {
 	aliases := map[string]string{"pyj": "py", "xyz": "golang"}
+	if e := language_for_path("a.svg", "", map[string]string{"svg": "html"}); e == nil || e.Name != "html" {
+		t.Fatalf("aliases do not override the builtin language of SVG: %v", e)
+	}
 	t.Setenv("KITTY_CONFIG_DIRECTORY", "/custom/dir")
 	for path, expected := range map[string]string{
 		"a.py": "python", "dir/b.GO": "go", "Makefile": "make", "x.pyj": "python", "x.xyz": "go",
 		".gitignore": "gitignore", "notes.txt": "", "CMakeLists.txt": "cmake", "README": "",
+		"a.svg": "xml", "b.SVG": "xml",
 		"foo.service": "desktop", "x/foo.Timer": "desktop", "a.network": "desktop",
 		"/etc/systemd/system/foo.service.d/override.conf": "desktop", "foo.socket.d/x.conf": "desktop",
 		"/etc/systemd/journald.conf": "desktop", "/etc/systemd/journald.conf.d/x.conf": "desktop",
@@ -100,7 +104,7 @@ func TestLanguageDetection(t *testing.T) {
 	if e := language_for_path("script", "#!/usr/bin/env python3\nprint(1)", nil); e == nil || e.Name != "python" {
 		t.Fatalf("shebang detection failed: %v", e)
 	}
-	for _, name := range []string{"py", "python", "go", "sh", "js", "kitty", "session", "domains.conf"} {
+	for _, name := range []string{"py", "python", "go", "sh", "js", "kitty", "session", "domains.conf", "svg"} {
 		if !HasLexer(name) {
 			t.Fatalf("no lexer for %s", name)
 		}

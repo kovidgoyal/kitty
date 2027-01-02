@@ -115,6 +115,20 @@ func resolved_style(srd StyleResolveData) (style *Style, err error) {
 	return nil, fmt.Errorf("no builtin syntax highlighting style found")
 }
 
+// The languages of the extensions of files that the grammars do not have
+var extension_languages = map[string]string{".svg": "xml"}
+
+// The language of the file name, nil if there is none
+func detect_language(name string) *grammars.LangEntry {
+	e := grammars.DetectLanguage(name)
+	if e == nil {
+		if lang := extension_languages[strings.ToLower(filepath.Ext(name))]; lang != "" {
+			e = grammars.DetectLanguageByName(lang)
+		}
+	}
+	return e
+}
+
 // The language of the name, alias or file extension, nil if there is no
 // grammar for it that can be highlighted
 func language_for_name(name string) *grammars.LangEntry {
@@ -130,7 +144,7 @@ func language_for_name(name string) *grammars.LangEntry {
 	}
 	e := grammars.DetectLanguageByName(name)
 	if e == nil {
-		e = grammars.DetectLanguage("file." + strings.ToLower(name))
+		e = detect_language("file." + strings.ToLower(name))
 	}
 	return highlightable_language(e)
 }
@@ -205,7 +219,7 @@ func language_for_path(path, text string, aliases map[string]string) *grammars.L
 	if is_kitty_session(lbase) {
 		return kitty_session_language
 	}
-	e := grammars.DetectLanguage(base)
+	e := detect_language(base)
 	if e == nil && lbase != base {
 		e = grammars.DetectLanguage(lbase)
 	}
