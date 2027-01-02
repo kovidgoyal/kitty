@@ -335,14 +335,15 @@ func (self *Collection) collect_files(left, right string) error {
 	left_names, right_names := utils.NewSet[string](16), utils.NewSet[string](16)
 	left_path_map, right_path_map := make(map[string]string, 16), make(map[string]string, 16)
 	left_path_name_map, right_path_name_map := make(map[string]string), make(map[string]string)
-	var lerr, rerr error
-	var wg sync.WaitGroup
-	wg.Go(func() { lerr = walk(left, conf.Ignore_name, left_names, left_path_map, left_path_name_map) })
-	wg.Go(func() { rerr = walk(right, conf.Ignore_name, right_names, right_path_map, right_path_name_map) })
-	wg.Wait()
+	err := for_each_in_parallel(2, 2, func(i int) error {
+		if i == 0 {
+			return walk(left, conf.Ignore_name, left_names, left_path_map, left_path_name_map)
+		}
+		return walk(right, conf.Ignore_name, right_names, right_path_map, right_path_name_map)
+	})
 	maps.Copy(path_name_map, left_path_name_map)
 	maps.Copy(path_name_map, right_path_name_map)
-	if err := cmp.Or(lerr, rerr); err != nil {
+	if err != nil {
 		return err
 	}
 	common_names := left_names.Intersect(right_names)
