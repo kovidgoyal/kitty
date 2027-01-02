@@ -131,7 +131,7 @@ func TestChangingContextWhileDiffing(t *testing.T) {
 		results = append(results, <-h.async_results)
 	}
 	// the results can arrive in any order
-	slices.SortFunc(results, func(a, b AsyncResult) int { return b.context_count - a.context_count })
+	slices.SortFunc(results, func(a, b AsyncResult) int { return b.diff_request - a.diff_request })
 	for _, r := range results {
 		if err = h.handle_async_result(r); err != nil {
 			t.Fatal(err)
@@ -139,6 +139,45 @@ func TestChangingContextWhileDiffing(t *testing.T) {
 	}
 	if n := h.diff_map[dir+"/left"].all_hunks[0].left_count; n != 9 {
 		t.Fatalf("incorrect number of lines: %d", n)
+	}
+}
+
+func TestTogglingContextWhileDiffingKeepsPosition(t *testing.T) {
+	use_defaults(t)
+	defer func(l *loop.Loop) { lp, light_highlight_started, dark_highlight_started = l, false, false }(lp)
+	lp, _ = loop.New()
+	create_formatters()
+	light_highlight_started, dark_highlight_started = true, true // no need for highlighting
+	h := Handler{lp: lp, async_results: make(chan AsyncResult, 8), terminal_capabilities_received: true, current_context_count: 3}
+	h.screen_size = screen_size{rows: 25, columns: 120, num_lines: 24, cell_width: 10, cell_height: 20}
+	h.scroller.Paint = h.paint_row
+	h.init_auto_scroll()
+	dir, same := t.TempDir(), strings.Repeat("same\n", 20)
+	var err error
+	if h.collection, err = create_collection(
+		write_file(t, dir, "left", strings.Repeat(same+"old\n", 50)), write_file(t, dir, "right", strings.Repeat(same+"new\n", 50))); err != nil {
+		t.Fatal(err)
+	}
+	h.generate_diff()
+	if err = h.handle_async_result(<-h.async_results); err != nil {
+		t.Fatal(err)
+	}
+	expected := ScrollPos{logical_line: 100}
+	h.set_scroll_pos(expected)
+	// two of the results are for the same number of context lines
+	for _, count := range []int{4, 3, 4} {
+		h.change_context_count(count)
+	}
+	for range 3 {
+		if err = h.handle_async_result(<-h.async_results); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.diff_map == nil {
+		t.Fatal("the last diff was not used")
+	}
+	if pos := h.scroll_pos(); pos != expected {
+		t.Fatalf("the position changed to: %v", pos)
 	}
 }
 
