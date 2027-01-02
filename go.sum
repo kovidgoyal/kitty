@@ -26,10 +26,10 @@ github.com/kovidgoyal/go-shm v1.0.0 h1:HJEel9D1F9YhULvClEHJLawoRSj/1u/EDV7MJbBPg
 github.com/kovidgoyal/go-shm v1.0.0/go.mod h1:Yzb80Xf9L3kaoB2RGok9hHwMIt7Oif61kT6t3+VnZds=
 github.com/kovidgoyal/go-shm/v3 v3.0.0 h1:pgOxH0/tnQxBrnEdHbc/C9Y470MIN1NP1JvxCLO9kWA=
 github.com/kovidgoyal/go-shm/v3 v3.0.0/go.mod h1:mbecS/dcM/KA2HVzUVXEOwAcMs7XuYqFrUPiIXLYhfQ=
-github.com/kovidgoyal/imaging v1.11.1 h1:6JzH5LtueTpjtUyN/ok8erR4Jp0YbGSnIw3pq2yR2tQ=
-github.com/kovidgoyal/imaging v1.11.1/go.mod h1:dRZ9OgdMdtyUujbKd9jmasfflAcpNU6dBT51NA0Xr8I=
-github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12 h1:gLqM87x/1VCIfFHrdPXSM5i92ErBHsmN55FilniYIw8=
-github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12/go.mod h1:Ctq/hIYnvXatN5WOPTm6Br7nvbZc5AHilZL3Zo/MGEI=
+github.com/kovidgoyal/imaging v1.12.0 h1:Y4Qz1bCK6a+CUKbL4LkI+Mq2esteehZFrWxWv4ppDcw=
+github.com/kovidgoyal/imaging v1.12.0/go.mod h1:R+/9nt9G7NN16z01v6htbEZSYItm6ANXnYXLLUBS8HA=
+github.com/kovidgoyal/jxl v0.1.0 h1:yp1Wlhd8W/P/6v7mv1Ce9xKNz4l8XoL4fKuKU0clU6Q=
+github.com/kovidgoyal/jxl v0.1.0/go.mod h1:Ctq/hIYnvXatN5WOPTm6Br7nvbZc5AHilZL3Zo/MGEI=
 github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a h1:N9zuLhTvBSRt0gWSiJswwQ2HqDmtX/ZCDJURnKUt1Ik=
 github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a/go.mod h1:JKx41uQRwqlTZabZc+kILPrO/3jlKnQ2Z8b7YiVw5cE=
 github.com/nwaples/rardecode/v2 v2.4.6 h1:ddDMXtry2leooYMOXn0F8RzCvt+9tfq6SpleiRRvS1o=
