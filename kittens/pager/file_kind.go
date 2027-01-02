@@ -109,13 +109,18 @@ func is_binary_file_data(data []byte) bool {
 	if !is_binary(data) {
 		return false
 	}
+	return control_codes_fraction(data) > binary_control_codes_fraction
+}
+
+// The fraction of the bytes of data that are control codes not used in text
+func control_codes_fraction(data []byte) float64 {
 	controls := 0
 	for _, ch := range data {
 		if (ch < ' ' && (ch < '\a' || ch > '\r') && ch != 0x1b) || ch == 0x7f {
 			controls++
 		}
 	}
-	return float64(controls) > binary_control_codes_fraction*float64(len(data))
+	return float64(controls) / float64(max(1, len(data)))
 }
 
 // The part of the file that is not read yet, nil if it is not a regular file
@@ -133,8 +138,8 @@ func unread_part(f *os.File) *io.SectionReader {
 
 // What to show what is not read yet of f as, and what to show it as instead
 // if that is an image that cannot be shown. Images in text formats are text,
-// unless the handling is for their format, and so is what is not a regular file, as its data cannot be looked at
-// without reading it. The position in f does not change.
+// unless the handling is for their format. What is not a regular file is text, as its data cannot be looked at
+// without reading it, for that see stream_kind.go. The position in f does not change.
 func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind) {
 	r := unread_part(f)
 	if r == nil {

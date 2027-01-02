@@ -112,8 +112,12 @@ size, scrolling it as text is scrolled, and again to go back. Use
 :option:`--chop-long-lines <kitty +kitten pager --chop-long-lines>` to start at
 full size. Saving, with :kbd:`s`, saves a copy of the image file. Animations are
 played, in a loop. Images in text formats, such as SVG, are shown as
-text, and so is data piped to the pager, though an image file can be its
-STDIN, as in :code:`kitten pager < photo.jpg`. Use :opt:`kitten-pager.show_as` to
+text. Images can also be piped to the pager, they are shown once all of their data
+is read::
+
+    git show HEAD:logo.png | kitten pager
+
+Use :opt:`kitten-pager.show_as` to
 show some, or all, image formats as hex dumps or text instead.
 
 
@@ -131,7 +135,8 @@ ASCII characters they are. A dump is text, so it can be searched, such as for
 searches. Only the first 128 MiB of a file are shown. A file is binary if it has
 NUL bytes, or many control codes, near its start. To show such files as text, use
 :opt:`kitten-pager.show_as`. Data piped to the pager is
-always shown as text.
+shown as a hex dump too, if what comes first is binary. It can have some NUL bytes,
+so the output of commands such as :code:`find -print0` is shown as text.
 
 
 .. _pager_continuous_scrolling:

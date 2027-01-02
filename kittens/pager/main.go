@@ -124,13 +124,15 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		in_opts.highlight = &highlight_spec{path: path, syntax: syntax}
 	}
-	if in_opts.kind == kind_unknown {
-		in_opts.kind, in_opts.fallback_kind = kind_of_file(input_file, in_opts.handling)
-	}
-	// shared by fits_in_window() and the reading of the rest of the input
-	in_opts.decoders = new_input_decoders(in_opts)
 	// live input does not end, so whether it fits is not known
-	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 && in_opts.kind != kind_picture {
+	quit_if_fits := opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2
+	if quit_if_fits {
+		// otherwise it is detected by start_reading()
+		in_opts.detect_kind(input_file)
+		// shared by fits_in_window() and the reading of the rest of the input
+		in_opts.decoders = new_input_decoders(in_opts)
+	}
+	if quit_if_fits && in_opts.kind != kind_picture {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps

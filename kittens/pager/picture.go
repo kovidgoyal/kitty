@@ -301,13 +301,21 @@ func (self *View) picture_shown() []shown_image {
 // Read the input of the document as a picture, called by the goroutine
 // reading it, with f, which is not read if false is returned, as it is then to
 // be shown as its fallback_kind
-func (self *app) read_picture_input(f *os.File, d *document) bool {
+func (self *app) read_picture_input(f *os.File, d *document, ahead *read_ahead) bool {
 	// the terminal tells whether it can show it
 	<-self.graphics_known
 	if !self.graphics_supported {
 		return false
 	}
-	p, err := read_picture(f)
+	var p *picture
+	var err error
+	if ahead == nil {
+		p, err = read_picture(f)
+	} else {
+		d.reading_picture.Store(true)
+		p, err = ahead.read_picture(f)
+		d.reading_picture.Store(false)
+	}
 	if err != nil {
 		err = fmt.Errorf("Could not show the image: %w", err)
 		d.background_error.Store(&err)

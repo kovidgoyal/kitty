@@ -297,6 +297,8 @@ func (self *app) status_line(pos string) string {
 	add(self.message, "", false)
 	if e := self.input_error.Load(); e != nil {
 		add((*e).Error(), palette_status_color(1), true)
+	} else if self.reading_picture.Load() {
+		add("Reading the image", "", false)
 	} else if self.following {
 		add("Waiting for data, ctrl+c to stop", "", false)
 	}

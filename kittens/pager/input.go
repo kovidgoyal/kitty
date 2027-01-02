@@ -25,19 +25,27 @@ var poll_interval = 250 * time.Millisecond
 // the CPU is not used while there is no data, so errors are not returned, but
 // still wait so that they do not cause a busy loop.
 func wait_for_data(f *os.File) {
-	// not f.Fd(), as that changes f to blocking mode
-	rc, err := f.SyscallConn()
-	if err == nil {
-		cerr := rc.Control(func(fd uintptr) {
-			_, err = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(poll_interval/time.Millisecond))
-		})
-		if cerr != nil {
-			err = cerr
-		}
-	}
-	if err != nil && !errors.Is(err, unix.EINTR) {
+	if _, err := poll_for_data(f, poll_interval); err != nil && !errors.Is(err, unix.EINTR) {
 		time.Sleep(poll_interval)
 	}
+}
+
+// Wait until f can be read, or is at its end, returning whether it is, for at most the timeout
+func poll_for_data(f *os.File, timeout time.Duration) (ready bool, err error) {
+	// not f.Fd(), as that changes f to blocking mode
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return false, err
+	}
+	n := 0
+	cerr := rc.Control(func(fd uintptr) {
+		// rounded up so that it does not become zero, which does not wait
+		n, err = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int((timeout+time.Millisecond-1)/time.Millisecond))
+	})
+	if cerr != nil {
+		err = cerr
+	}
+	return n > 0, err
 }
 
 // Whether the regular file f is now shorter than what was read of it. The size
@@ -74,6 +82,9 @@ type input_options struct {
 	fallback_kind file_kind
 	// What to show files as, for detecting kind
 	handling file_handling
+	// What was read of the input to detect its kind, if it is not a regular
+	// file, nil for nothing, see stream_kind.go
+	ahead *read_ahead
 	// The offset in its file at which reading the input starts, for a hex dump
 	offset int64
 	// Called with the offset in f where reading it stopped, if f is a regular
@@ -160,7 +171,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 				src.Feed(data)
 			}
 		} else {
-			data, eof, rerr = read_raw(f, buf)
+			data, eof, rerr = read_raw(f, buf, opts.ahead)
 			live.feed(data, src, func(data []byte) {
 				if live.dropped {
 					// the rows of the input as it was first given are found
@@ -211,7 +222,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 // whether f is at its end. Waits for f to be ready to read, if it was not,
 // see wait_for_data().
 func read_some(f *os.File, buf []byte, opts input_options) (data []byte, eof bool, err error) {
-	data, eof, err = read_raw(f, buf)
+	data, eof, err = read_raw(f, buf, opts.ahead)
 	return prepare_input(data, eof || err != nil, opts), eof, err
 }
 
@@ -242,7 +253,15 @@ func prepare_input(data []byte, eof bool, opts input_options) []byte {
 
 // Read some of f into buf, returning the data read and whether f is at its
 // end. Waits for f to be ready to read, if it was not, see wait_for_data().
-func read_raw(f *os.File, buf []byte) (data []byte, eof bool, err error) {
+// The data that was read ahead, if any, is read first.
+func read_raw(f *os.File, buf []byte, ahead *read_ahead) (data []byte, eof bool, err error) {
+	if ahead != nil && len(ahead.data) > 0 {
+		n := copy(buf, ahead.data)
+		if ahead.data = ahead.data[n:]; len(ahead.data) == 0 {
+			ahead.data = nil
+		}
+		return buf[:n], false, nil
+	}
 	n, err := f.Read(buf)
 	data = buf[:max(0, n)]
 	switch {

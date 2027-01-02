@@ -233,6 +233,8 @@ type document struct {
 	input_offset atomic.Int64
 	// Whether the input is shown as a hex dump, set before it is read
 	hex_dumped atomic.Bool
+	// Whether the input is a picture that is still read from a stream, of which nothing is shown until its end
+	reading_picture atomic.Bool
 	// Whether the file of the input, if it was read again for F, is still
 	// read at its end, see follow.go
 	follow_reading atomic.Bool
@@ -301,8 +303,9 @@ func key_label(key string) string {
 // Start reading the input of the document shown, see read_input()
 func (self *app) start_reading(f *os.File, opts input_options) {
 	d := self.document
-	if opts.kind == kind_unknown {
-		opts.kind, opts.fallback_kind = kind_of_file(f, opts.handling)
+	// that of a stream is detected below, as it waits for its data
+	if unread_part(f) != nil {
+		opts.detect_kind(f)
 	}
 	if h := opts.highlight; h != nil && h.syntax == "" {
 		// the language of a pipe or other stream, which has no name to
@@ -311,19 +314,20 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 			opts.highlight = nil
 		}
 	}
-	if opts.decoders == nil {
-		opts.decoders = new_input_decoders(opts)
-	}
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
 	go func() {
+		opts.detect_kind(f)
+		if opts.decoders == nil {
+			opts.decoders = new_input_decoders(opts)
+		}
 		if opts.kind == kind_picture {
-			if self.read_picture_input(f, d) {
+			if self.read_picture_input(f, d, opts.ahead) {
 				self.on_input_changed(d)
 				self.input_finished(d, f.Close())
 				return
 			}
-			opts.kind = opts.fallback_kind
+			opts.kind = opts.kind_without_picture()
 			opts.decoders = new_input_decoders(opts)
 		}
 		d.hex_dumped.Store(opts.kind == kind_hex)
