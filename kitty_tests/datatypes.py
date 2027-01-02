@@ -72,8 +72,7 @@ class TestDataTypes(BaseTest):
 
         with tempfile.TemporaryDirectory() as tdir:
             with open(os.path.join(tdir, 'k.py'), 'w') as f:
-                f.write('kitten_file = __file__\n'
-                        'def main(args): return sys.argv, os.sep, kitten_file')
+                f.write('kitten_file = __file__\ndef main(args): return sys.argv, os.sep, kitten_file')
             m = import_kitten_main_module(tdir, 'k.py')
             self.ae(m['start']([]), (sys.argv, os.sep, os.path.join(tdir, 'k.py')))
 
