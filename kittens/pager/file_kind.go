@@ -8,10 +8,14 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	_ "github.com/kovidgoyal/imaging" // the decoders of images
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -28,6 +32,50 @@ const (
 	// A hex dump, see hex_dump.go
 	kind_hex
 )
+
+// The names of the kinds in the show_as option
+var file_kind_names = map[string]file_kind{"image": kind_picture, "hex": kind_hex, "text": kind_text}
+
+// The image formats that can be decoded, by their names in the show_as option
+var image_format_names = map[string]string{
+	"png": "png", "jpeg": "jpeg", "jpg": "jpeg", "gif": "gif", "webp": "webp", "jxl": "jxl", "tiff": "tiff", "tif": "tiff",
+	"bmp": "bmp", "pbm": "pbm", "pgm": "pgm", "ppm": "ppm", "pam": "pam"}
+
+// What to show files as, see the show_as option
+type file_handling struct {
+	// The kinds for image formats, and for those that are not in it
+	formats map[string]file_kind
+	images  file_kind
+	// The kind for other binary files
+	binary file_kind
+}
+
+// Parse the value of the show_as option, what it does not have is as by default
+func parse_show_as(text string) (ans file_handling, err error) {
+	ans = file_handling{formats: map[string]file_kind{}, images: kind_picture, binary: kind_hex}
+	for _, item := range strings.Fields(strings.ToLower(text)) {
+		name, how, _ := strings.Cut(item, ":")
+		kind, ok := file_kind_names[how]
+		if !ok {
+			return ans, fmt.Errorf("The show_as option has %#v, which is not a format followed by :image, :hex or :text", item)
+		}
+		switch format := image_format_names[name]; {
+		case name == "*":
+			ans.images = kind
+		case name == "binary":
+			if kind == kind_picture {
+				return ans, fmt.Errorf("The show_as option cannot show binary files as images")
+			}
+			ans.binary = kind
+		case format != "":
+			ans.formats[format] = kind
+		default:
+			return ans, fmt.Errorf("The show_as option has an unknown format: %#v, known formats are: *, binary, %s",
+				name, strings.Join(slices.Sorted(maps.Keys(image_format_names)), ", "))
+		}
+	}
+	return ans, nil
+}
 
 // How much of a file is looked at to tell if it is text
 const sniff_size = 8192
@@ -83,28 +131,34 @@ func unread_part(f *os.File) *io.SectionReader {
 	return io.NewSectionReader(f, pos, max(0, st.Size()-pos))
 }
 
-// What to show what is not read yet of f as. Images in text formats are text,
-// and so is what is not a regular file, as its data cannot be looked at
+// What to show what is not read yet of f as, and what to show it as instead
+// if that is an image that cannot be shown. Images in text formats are text,
+// unless the handling is for their format, and so is what is not a regular file, as its data cannot be looked at
 // without reading it. The position in f does not change.
-func kind_of_file(f *os.File) file_kind {
+func kind_of_file(f *os.File, handling file_handling) (kind, fallback file_kind) {
 	r := unread_part(f)
 	if r == nil {
-		return kind_text
+		return kind_text, kind_text
 	}
 	head := make([]byte, sniff_size)
 	n, err := r.ReadAt(head, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
 		// reading it reports the error
-		return kind_text
+		return kind_text, kind_text
 	}
 	head = head[:n]
-	if is_binary(head) {
-		if _, _, err = image.DecodeConfig(r); err == nil {
-			return kind_picture
+	binary := is_binary(head)
+	if _, format, err := image.DecodeConfig(r); err == nil {
+		fallback = utils.IfElse(binary, handling.binary, kind_text)
+		if kind, ok := handling.formats[format]; ok {
+			return kind, fallback
+		}
+		if binary {
+			return handling.images, fallback
 		}
 	}
 	if is_binary_file_data(head) {
-		return kind_hex
+		return handling.binary, handling.binary
 	}
-	return kind_text
+	return kind_text, kind_text
 }

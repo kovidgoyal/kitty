@@ -302,7 +302,7 @@ func key_label(key string) string {
 func (self *app) start_reading(f *os.File, opts input_options) {
 	d := self.document
 	if opts.kind == kind_unknown {
-		opts.kind = kind_of_file(f)
+		opts.kind, opts.fallback_kind = kind_of_file(f, opts.handling)
 	}
 	if h := opts.highlight; h != nil && h.syntax == "" {
 		// the language of a pipe or other stream, which has no name to
@@ -323,7 +323,7 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 				self.input_finished(d, f.Close())
 				return
 			}
-			opts.kind = kind_hex
+			opts.kind = opts.fallback_kind
 			opts.decoders = new_input_decoders(opts)
 		}
 		d.hex_dumped.Store(opts.kind == kind_hex)

@@ -194,7 +194,7 @@ Detailed list of changes
 
 - pager kitten: Show files that are images, such as PNG and JPEG, :ref:`as
   images <pager_image_files>`, and other binary files as :ref:`hex dumps
-  <pager_binary_files>`
+  <pager_binary_files>`, see :opt:`kitten-pager.show_as`
 
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster

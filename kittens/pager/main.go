@@ -33,6 +33,9 @@ func load_config(opts *Options) (*Config, error) {
 	if _, err := parse_jump_target(ans.Jump_target); err != nil {
 		return nil, err
 	}
+	if _, err := parse_show_as(ans.Show_as); err != nil {
+		return nil, err
+	}
 	if _, err := status_style_for(ans); err != nil {
 		return nil, err
 	}
@@ -84,6 +87,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return 1, err
 	}
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
+	// it is checked when the config is loaded, see load_config()
+	in_opts.handling, _ = parse_show_as(conf.Show_as)
 	if opts.Role != "pager" || opts.WrapMarkers || opts.LiveInput {
 		// the text of a screen or a man page
 		in_opts.kind = kind_text
@@ -120,7 +125,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		in_opts.highlight = &highlight_spec{path: path, syntax: syntax}
 	}
 	if in_opts.kind == kind_unknown {
-		in_opts.kind = kind_of_file(input_file)
+		in_opts.kind, in_opts.fallback_kind = kind_of_file(input_file, in_opts.handling)
 	}
 	// shared by fits_in_window() and the reading of the rest of the input
 	in_opts.decoders = new_input_decoders(in_opts)

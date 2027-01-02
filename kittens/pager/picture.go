@@ -264,7 +264,7 @@ func (self *View) picture_shown() []shown_image {
 
 // Read the input of the document as a picture, called by the goroutine
 // reading it, with f, which is not read if false is returned, as it is then to
-// be shown as a hex dump
+// be shown as its fallback_kind
 func (self *app) read_picture_input(f *os.File, d *document) bool {
 	// the terminal tells whether it can show it
 	<-self.graphics_known

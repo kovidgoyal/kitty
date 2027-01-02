@@ -70,6 +70,10 @@ type input_options struct {
 	highlight *highlight_spec
 	// What to show the input as, see file_kind.go
 	kind file_kind
+	// What to show it as if it is an image that cannot be shown
+	fallback_kind file_kind
+	// What to show files as, for detecting kind
+	handling file_handling
 	// The offset in its file at which reading the input starts, for a hex dump
 	offset int64
 	// Called with the offset in f where reading it stopped, if f is a regular

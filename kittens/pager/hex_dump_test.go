@@ -13,6 +13,58 @@ import (
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
+// Of the default value of show_as
+func default_handling(t *testing.T) file_handling {
+	t.Helper()
+	ans, err := parse_show_as(NewConfig().Show_as)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ans
+}
+
+func TestShowAs(t *testing.T) {
+	img, text_img, binary := string(png_data(t, 4, 3)), "P3\n1 1\n255\n1 2 3\n", "\x7fELF\x00"
+	for _, c := range []struct {
+		show_as, data  string
+		kind, fallback file_kind
+	}{
+		{"", img, kind_picture, kind_hex},
+		{"", binary, kind_hex, kind_hex},
+		{"png:hex", img, kind_hex, kind_hex},
+		{"gif:hex", img, kind_picture, kind_hex},
+		{"*:text", img, kind_text, kind_hex},
+		{"*:hex PNG:image", img, kind_picture, kind_hex},
+		{"png:text png:image", img, kind_picture, kind_hex},
+		{"binary:text", binary, kind_text, kind_text},
+		{"binary:text", img, kind_picture, kind_text},
+		// images in text formats are images only if asked for by name
+		{"*:image", text_img, kind_text, kind_text},
+		{"ppm:image", text_img, kind_picture, kind_text},
+		{"ppm:hex", text_img, kind_hex, kind_text},
+		{"*:hex binary:hex", "text", kind_text, kind_text},
+	} {
+		h, err := parse_show_as(c.show_as)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind, fallback := kind_of_file(open_data(t, []byte(c.data)), h); kind != c.kind || fallback != c.fallback {
+			t.Fatalf("%q: %d %d instead of %d %d", c.show_as, kind, fallback, c.kind, c.fallback)
+		}
+	}
+	for _, bad := range []string{"png", "png:", "png:jpeg", "svg:image", "binary:image", ":hex"} {
+		if _, err := parse_show_as(bad); err == nil {
+			t.Fatalf("no error for: %q", bad)
+		}
+	}
+	// every format that can be decoded has a name
+	for _, format := range []string{"png", "jpeg", "gif", "webp", "jxl", "tiff", "bmp", "pbm", "pgm", "ppm", "pam"} {
+		if image_format_names[format] != format {
+			t.Fatalf("no name for: %s", format)
+		}
+	}
+}
+
 func TestFileKind(t *testing.T) {
 	for _, c := range []struct {
 		name, data string
@@ -30,7 +82,7 @@ func TestFileKind(t *testing.T) {
 		// a char cut by the end of what is looked at
 		{"long text", "a" + strings.Repeat("\u2014", sniff_size), kind_text},
 	} {
-		if got := kind_of_file(open_data(t, []byte(c.data))); got != c.expected {
+		if got, _ := kind_of_file(open_data(t, []byte(c.data)), default_handling(t)); got != c.expected {
 			t.Fatalf("%s: detected as: %d", c.name, got)
 		}
 	}
@@ -40,7 +92,7 @@ func TestFileKind(t *testing.T) {
 	}
 	defer r.Close()
 	defer w.Close()
-	if got := kind_of_file(r); got != kind_text {
+	if got, _ := kind_of_file(r, default_handling(t)); got != kind_text {
 		t.Fatalf("a pipe detected as: %d", got)
 	}
 }
@@ -103,7 +155,8 @@ func TestHexDump(t *testing.T) {
 func TestHexDumpInput(t *testing.T) {
 	f := open_data(t, []byte("\x00abc"))
 	s := NewSource()
-	opts := input_options{kind: kind_of_file(f)}
+	opts := input_options{}
+	opts.kind, _ = kind_of_file(f, default_handling(t))
 	opts.decoders = new_input_decoders(opts)
 	offset := int64(-1)
 	opts.stopped = func(o int64) { offset = o }
